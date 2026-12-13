@@ -10,7 +10,8 @@
 逻辑和字段仓储一致，只是过滤字段不同。
 """
 
-from typing import Literal
+from typing import Literal, cast
+from uuid import UUID
 
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.http import models
@@ -79,7 +80,14 @@ class MetricQdrantRepository:
     async def _verify_collection(self, expected_size: int):
         """校验现有集合的向量维度和 payload 索引是否与当前模型一致"""
         info = await self.client.get_collection(self.collection_name)
-        actual_size = info.config.params.vectors.size
+        vectors_config = info.config.params.vectors
+        # 单向量集合返回 VectorParams；命名向量集合返回 dict，None 表示没声明
+        if not isinstance(vectors_config, VectorParams):
+            raise RuntimeError(
+                f"集合 {self.collection_name} 不是单向量结构，无法校验维度。"
+                f"实际类型：{type(vectors_config).__name__}，需要重建集合。"
+            )
+        actual_size = vectors_config.size
         if actual_size != expected_size:
             raise RuntimeError(
                 f"集合 {self.collection_name} 的向量维度是 {actual_size}，"
@@ -156,7 +164,8 @@ class MetricQdrantRepository:
                 with_vectors=True,
             )
             for record in records:
-                vectors[str(record.id)] = record.vector
+                # with_vectors=True 时 vector 一定存在，类型标注覆盖了关闭时的 None
+                vectors[str(record.id)] = cast(list[float], record.vector)
         return vectors
 
     async def fetch_scope_payloads(self, metric_ids: list[str]) -> dict:
@@ -213,7 +222,9 @@ class MetricQdrantRepository:
         for i in range(0, len(ids), batch_size):
             await self.client.delete(
                 collection_name=self.collection_name,
-                points_selector=models.PointIdsList(points=ids[i : i + batch_size]),
+                points_selector=models.PointIdsList(
+                    points=cast(list[int | str | UUID], ids[i : i + batch_size])
+                ),
             )
 
     async def search(

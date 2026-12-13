@@ -12,6 +12,7 @@ point id 由 实体 id + 语义类型 + 原始文本 算出，payload 里再存�
 """
 
 import hashlib
+from typing import Any
 
 # 该点对应的语义入口类型：name / desc / alias
 PAYLOAD_KIND = "_kind"
@@ -46,6 +47,15 @@ def build_payload(
     }
 
 
-def strip_payload_meta(payload: dict) -> dict:
-    """去掉构建元数据，还原成可以直接构造业务实体的字典"""
-    return {key: value for key, value in payload.items() if key not in PAYLOAD_META_KEYS}
+def strip_payload_meta(payload: dict[str, Any] | None) -> dict[str, Any]:
+    """去掉构建元数据，还原成可以直接构造业务实体的字典
+
+    Qdrant 的 point.payload 允许为空（写入时没带 payload 或按 id 读取时）。
+    这种情况返回空字典，让上层按统一路径处理；构造实体时会因缺少必填
+    字段明确报错，而不是在这里因为 ``None.items()`` 抛 AttributeError。
+    """
+    return {
+        key: value
+        for key, value in (payload or {}).items()
+        if key not in PAYLOAD_META_KEYS
+    }

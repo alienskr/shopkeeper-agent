@@ -66,27 +66,29 @@ def reconcile_metric_columns(
 
     # table_infos 是 TypedDict 列表，直接改会污染 state 的原对象，
     # 先整体复制一层结构再补
-    reconciled = [
-        {
-            **table_info,
-            "columns": list(table_info["columns"]),
-        }
+    reconciled: list[TableInfoState] = [
+        TableInfoState(
+            name=table_info["name"],
+            role=table_info["role"],
+            description=table_info["description"],
+            columns=list(table_info["columns"]),
+        )
         for table_info in table_infos
     ]
     table_index = {table_info["name"]: table_info for table_info in reconciled}
 
     restored_ids: list[str] = []
     for column_id in missing_ids:
-        column_info = candidate_columns.get(column_id)
-        if column_info is None:
+        restored_column = candidate_columns.get(column_id)
+        if restored_column is None:
             # 候选池里也没有，说明 merge 阶段就没拿到这个字段
             # （配置错误或元数据不同步，第 40 项已经拦过一遍）
             logger.warning(f"指标依赖字段 {column_id} 在候选池中也不存在，无法补回")
             continue
 
         table_name = candidate_table_by_column[column_id]
-        table_info = table_index.get(table_name)
-        if table_info is None:
+        target_table = table_index.get(table_name)
+        if target_table is None:
             # 整张表都被 filter_table 剔掉了，需要把表也补回来。
             # 从候选池里取原始表结构，只保留被需要的字段，
             # 其余字段仍然尊重过滤结果。
@@ -96,16 +98,19 @@ def reconcile_metric_columns(
             if candidate_table is None:
                 logger.warning(f"字段 {column_id} 所属表 {table_name} 无法补回")
                 continue
-            table_info = {**candidate_table, "columns": []}
-            reconciled.append(table_info)
-            table_index[table_name] = table_info
+            target_table = TableInfoState(
+                name=candidate_table["name"],
+                role=candidate_table["role"],
+                description=candidate_table["description"],
+                columns=[],
+            )
+            reconciled.append(target_table)
+            table_index[table_name] = target_table
 
-        table_info["columns"].append(column_info)
+        target_table["columns"].append(restored_column)
         restored_ids.append(column_id)
 
     if restored_ids:
-        logger.warning(
-            f"指标依赖字段被 filter_table 剔除，已补回：{restored_ids}"
-        )
+        logger.warning(f"指标依赖字段被 filter_table 剔除，已补回：{restored_ids}")
 
     return reconciled, restored_ids

@@ -28,6 +28,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "mypy>=2.4.1",
     "pre-commit>=4.3.0",
     "ruff>=0.11.0",
 ]
@@ -43,3 +44,21 @@ default = true
 [tool.ruff.lint]
 select = ["E", "F", "I"]
 ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.14"
+files = ["app"]
+# app 下多个目录存在同名模块（entities/column_info.py、models/column_info.py），
+# 不开显式包基路径时 mypy 会把它们当成同一个模块报 duplicate module
+explicit_package_bases = true
+# 第三方库没有 stub 时不因此阻断检查；已带 py.typed 的库仍会正常参与类型推断
+ignore_missing_imports = true
+# 项目大量函数暂未写注解（第 66 项只先启用能发现 None 误用的检查）。
+# 这个开关让 mypy 仍然检查这些函数的函数体，而不是整段跳过
+check_untyped_defs = true
+# 声明返回非 Any 却实际返回 Any 时告警，避免类型标注形同虚设
+warn_return_any = true
+# 失效的 type: ignore 也要报出来，防止忽略注释长期残留
+warn_unused_ignores = true
+# 默认值不能隐式改变参数的可空性
+no_implicit_optional = true

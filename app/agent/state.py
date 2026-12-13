@@ -7,7 +7,7 @@ State 是 LangGraph 各节点之间传递和更新的共享数据
 SQL 生成闭环会继续写入候选 SQL 以及校验错误信息，用于控制校正或执行分支
 """
 
-from typing import Annotated, TypedDict
+from typing import Annotated, TypedDict, cast
 
 from app.entities.column_info import ColumnInfo
 from app.entities.metric_info import MetricInfo
@@ -20,7 +20,9 @@ def merge_reasons(left: list[str], right: list[str]) -> list[str]:
     三路召回并行执行，各自可能失败。没有 reducer 的话，
     并行分支的返回值会互相覆盖，最后只剩一个节点的失败原因。
     """
-    return (left or []) + [reason for reason in (right or []) if reason not in (left or [])]
+    return (left or []) + [
+        reason for reason in (right or []) if reason not in (left or [])
+    ]
 
 
 def merge_degraded(left: bool | None, right: bool | None) -> bool:
@@ -120,3 +122,22 @@ class DataAgentState(TypedDict):
     degraded: Annotated[bool, merge_degraded]
     # 哪些环节降级了，以及各自的原因。并行分支用 reducer 累加，避免互相覆盖
     degraded_reasons: Annotated[list[str], merge_reasons]
+
+
+def new_agent_state(query: str) -> DataAgentState:
+    """构造一次问数链路的初始 State
+
+    DataAgentState 声明的是整条链路的完整形状，入口只能填已知项，
+    其余键由各节点逐步写回。TypedDict 的构造签名要求所有键都存在，
+    所以这里显式 cast：运行期它就是一个普通 dict，LangGraph 按需补键。
+    """
+    return cast(
+        DataAgentState,
+        {
+            "query": query,
+            "retry_count": 0,
+            "failure_message": "",
+            "degraded": False,
+            "degraded_reasons": [],
+        },
+    )

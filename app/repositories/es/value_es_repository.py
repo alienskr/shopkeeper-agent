@@ -8,7 +8,7 @@ Repository 只关心索引是否存在 ValueInfo 如何写进 ES 以及如何按
 """
 
 from dataclasses import asdict
-from typing import Literal
+from typing import Any, ClassVar, Literal
 
 from elasticsearch import ApiError, AsyncElasticsearch, ConnectionTimeout
 from elasticsearch import ConnectionError as ESConnectionError
@@ -41,7 +41,7 @@ class ValueESRepository:
     # 不单独声明 search_analyzer 时 ES 会沿用 analyzer，写入和查询两侧都是 ik_max_word。
     # 第 13 项如果要把查询侧改成 ik_smart，必须在这里显式加上 search_analyzer，
     # 并且用 mode="rebuild" 重建索引 —— 已有的 mapping 不会因为改代码而生效。
-    index_mappings = {
+    index_mappings: ClassVar[dict[str, Any]] = {
         "dynamic": False,
         "properties": {
             "id": {"type": "keyword"},
@@ -71,7 +71,8 @@ class ValueESRepository:
         - merge：跳过校验，只保证索引存在
         - rebuild：删掉索引重建，用于分词策略变更或 mapping 结构调整
         """
-        exists = await self.client.indices.exists(index=self.index_name)
+        # indices.exists 返回 HeadApiResponse，布尔语义明确后再参与赋值
+        exists = bool(await self.client.indices.exists(index=self.index_name))
 
         if exists and mode == "rebuild":
             logger.warning(f"重建字段取值索引：{self.index_name}")
@@ -152,9 +153,7 @@ class ValueESRepository:
         if not column_ids:
             return []
 
-        return await self._scroll_ids(
-            {"terms": {"column_id": list(column_ids)}}
-        )
+        return await self._scroll_ids({"terms": {"column_id": list(column_ids)}})
 
     async def fetch_ids_by_table_ids(self, table_ids: list[str]) -> list[str]:
         """取回指定表范围内所有已有文档 id
@@ -182,7 +181,8 @@ class ValueESRepository:
         resp = await self.client.search(
             index=self.index_name,
             query=query,
-            _source=False,
+            # 只取 _id，不取 _source。ES 8 客户端对应参数名是 source
+            source=False,
             size=1000,
             scroll="1m",
         )

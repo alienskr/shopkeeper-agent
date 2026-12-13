@@ -9,7 +9,7 @@ import asyncio
 
 from app.agent.context import DataAgentContext
 from app.agent.graph import graph
-from app.agent.state import DataAgentState
+from app.agent.state import new_agent_state
 from app.clients.embedding_client_manager import embedding_client_manager
 from app.clients.es_client_manager import es_client_manager
 from app.clients.mysql_client_manager import (
@@ -57,13 +57,7 @@ async def test():
                 dw_mysql_repository=DWMySQLRepository(dw_session),
             )
 
-            state = DataAgentState(
-                retry_count=0,
-                failure_message="",
-                degraded=False,
-                degraded_reasons=[],
-                query="帮我查一下 2023 年 1 月到 3 月的 GMV",
-            )
+            state = new_agent_state("帮我查一下 2023 年 1 月到 3 月的 GMV")
 
             # stream_mode="custom" 接收各节点通过 runtime.stream_writer 写出的消息
             async for chunk in graph.astream(

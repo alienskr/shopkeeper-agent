@@ -26,7 +26,7 @@ from app.agent.nodes.recall_value import recall_value
 from app.agent.nodes.reconcile_metric_columns import reconcile_metric_columns_node
 from app.agent.nodes.run_sql import run_sql
 from app.agent.nodes.validate_sql import validate_sql
-from app.agent.state import DataAgentState
+from app.agent.state import DataAgentState, new_agent_state
 from app.clients.embedding_client_manager import embedding_client_manager
 from app.clients.es_client_manager import es_client_manager
 from app.clients.mysql_client_manager import (
@@ -142,13 +142,7 @@ if __name__ == "__main__":
             )
 
             # 当前只需要传入原始问题，后续节点会逐步写回召回、过滤和额外上下文结果
-            state = DataAgentState(
-                retry_count=0,
-                failure_message="",
-                degraded=False,
-                degraded_reasons=[],
-                query="统计华北地区的销售总额",
-            )
+            state = new_agent_state("统计华北地区的销售总额")
             context = DataAgentContext(
                 column_qdrant_repository=column_qdrant_repository,
                 embedding_client=embedding_client_manager.client,

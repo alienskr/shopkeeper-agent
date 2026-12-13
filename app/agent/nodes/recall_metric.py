@@ -60,7 +60,7 @@ async def recall_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
             result = await chain.ainvoke({"query": query})
 
         # 通用关键词和指标扩展词都参与召回，提升同义指标的命中率
-        keywords = set(keywords + result)
+        all_keywords = set(keywords + result)
 
         # 指标库只有个位数，limit 对它实际影响很小，但阈值必须和字段库分开配：
         # 两个库的点数和文本长度不同，同样 0.6 的严格程度不一样
@@ -69,19 +69,19 @@ async def recall_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
 
         # 用指标 id 做唯一键，避免多个关键词命中同一个指标时重复写入 state
         metric_info_map: dict[str, MetricInfo] = {}
-        for keyword in keywords:
+        for keyword in all_keywords:
             # 阶段预算不够一次 embedding + 检索时提前收尾，已召回的结果保留
             if deadline.remaining() <= 0.2:
                 logger.warning("召回阶段预算不足，提前结束指标召回")
                 break
             # 指标库是向量集合，查询词必须先 Embedding 成 query vector
             embedding = await embedding_client.aembed_query(keyword)
-            current_metric_infos: list[MetricInfo] = (
-                await metric_qdrant_repository.search(
-                    embedding,
-                    score_threshold=metric_recall_config.score_threshold,
-                    limit=metric_recall_config.limit,
-                )
+            current_metric_infos: list[
+                MetricInfo
+            ] = await metric_qdrant_repository.search(
+                embedding,
+                score_threshold=metric_recall_config.score_threshold,
+                limit=metric_recall_config.limit,
             )
             for metric_info in current_metric_infos:
                 if metric_info.id not in metric_info_map:

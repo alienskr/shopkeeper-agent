@@ -8,6 +8,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from dotenv import load_dotenv
 from omegaconf import OmegaConf
@@ -190,7 +191,8 @@ context = OmegaConf.load(config_file)
 schema = OmegaConf.structured(AppConfig)
 
 # 把配置结构和配置值合并，再转换成可以直接按属性访问的对象
-app_config: AppConfig = OmegaConf.to_object(OmegaConf.merge(schema, context))
+# OmegaConf.to_object 的返回类型是联合类型，合并过结构化 schema 后实际就是 AppConfig
+app_config = cast(AppConfig, OmegaConf.to_object(OmegaConf.merge(schema, context)))
 
 if __name__ == "__main__":
     # 简单测试：验证配置是否能正常读取

@@ -14,7 +14,7 @@ Qdrant 客户端本身没有重试参数，网络抖动一次整个召回节点�
 
 import asyncio
 import random
-from typing import Optional
+from typing import cast
 
 import httpx
 from qdrant_client import AsyncQdrantClient, models
@@ -41,7 +41,12 @@ def _is_retryable(exc: Exception) -> bool:
         return exc.status_code in RETRYABLE_STATUS
     return isinstance(
         exc,
-        (httpx.TransportError, ResponseHandlingException, TimeoutError, ConnectionError),
+        (
+            httpx.TransportError,
+            ResponseHandlingException,
+            TimeoutError,
+            ConnectionError,
+        ),
     )
 
 
@@ -106,26 +111,40 @@ class QdrantClientManager:
     def __init__(self, qdrant_config: QdrantConfig):
         # 保存配置对象，后面初始化客户端时要从这里读取 host 和 port
         self.qdrant_config = qdrant_config
-        # 先把 client 声明出来，真正初始化放到 init() 中进行
-        self.client: Optional[RetryingQdrantClient] = None
+        # 真正创建放到 init() 里；对外 property 保证调用方拿到的是非空客户端
+        self._client: AsyncQdrantClient | None = None
+
+    @property
+    def client(self) -> AsyncQdrantClient:
+        """返回已初始化的客户端，未初始化时给出明确错误
+
+        返回值类型按底层 AsyncQdrantClient 暴露：RetryingQdrantClient 通过
+        ``__getattr__`` 代理全部异步方法，对调用方来说接口一致，只是多了重试。
+        """
+        if self._client is None:
+            raise RuntimeError("Qdrant 客户端尚未初始化，请先调用 init()")
+        return self._client
 
     def _get_url(self) -> str:
         """拼接 Qdrant 服务地址"""
         return f"http://{self.qdrant_config.host}:{self.qdrant_config.port}"
 
-    def init(self):
+    def init(self) -> None:
         """
         显式初始化 Qdrant 客户端
         这里不在 __init__ 中直接初始化，是为了和项目的生命周期管理保持一致
         """
         raw_client = AsyncQdrantClient(
-            url=self._get_url(), timeout=self.qdrant_config.timeout
+            url=self._get_url(),
+            # qdrant 的类型标注写的是 int，运行时接 float；配置按秒写更直观
+            timeout=self.qdrant_config.timeout,  # type: ignore[arg-type]
         )
-        self.client = RetryingQdrantClient(raw_client)
+        self._client = cast(AsyncQdrantClient, RetryingQdrantClient(raw_client))
 
-    async def close(self):
-        """关闭 Qdrant 客户端连接"""
-        await self.client.close()
+    async def close(self) -> None:
+        """关闭 Qdrant 客户端连接；未初始化时什么也不做"""
+        if self._client is not None:
+            await self._client.close()
 
 
 # 创建一个全局的管理器对象
@@ -170,7 +189,7 @@ if __name__ == "__main__":
         # score_threshold=0.8 表示只保留分数不低于 0.8 的结果
         res = await client.query_points(
             collection_name="my_collection",
-            query=[random.random() for _ in range(10)],  # type: ignore
+            query=[random.random() for _ in range(10)],
             limit=10,
             score_threshold=0.8,
         )

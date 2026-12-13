@@ -23,6 +23,16 @@ repos:
         types_or: [python, pyi]
         require_serial: true
 
+      # 第 66 项：静态类型检查。配置在 pyproject.toml 的 [tool.mypy]，
+      # 检查范围固定为 app/，因此不接收 pre-commit 传入的文件名。
+      - id: mypy
+        name: mypy
+        entry: uv run --frozen --cache-dir .uv-cache mypy
+        language: system
+        files: ^app/.*\.py$
+        pass_filenames: false
+        require_serial: true
+
       # 第 49 项：评测门禁。跑 L1（秒级、不调 LLM），和 eval/baseline.json 比，
       # 召回率退步就阻断提交。
       #

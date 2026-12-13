@@ -12,6 +12,9 @@ from loguru import logger
 from app.conf.app_config import app_config
 from app.core.context import request_id_ctx_var
 
+# 业务代码统一 from app.core.log import logger
+__all__ = ["logger"]
+
 # 日志格式统一展示时间、级别、request_id 和调用位置，便于排查链路问题
 log_format = (
     "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "

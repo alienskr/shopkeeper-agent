@@ -12,7 +12,8 @@ Repository 只关心集合存在 向量点如何稳定落库 以及如何按 id 
 - 按 id 差集删除，清理配置里已经删掉的别名和字段
 """
 
-from typing import Literal
+from typing import Literal, cast
+from uuid import UUID
 
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.http import models
@@ -104,7 +105,15 @@ class ColumnQdrantRepository:
         混在一起检索出来的是噪声，而且不会报任何错，只会答错。
         """
         info = await self.client.get_collection(self.collection_name)
-        actual_size = info.config.params.vectors.size
+        vectors_config = info.config.params.vectors
+        # 单向量集合返回 VectorParams；命名向量集合返回 dict，None 表示没声明。
+        # 这个仓储只创建单向量集合，另外两种说明集合是别处按不同结构建的
+        if not isinstance(vectors_config, VectorParams):
+            raise RuntimeError(
+                f"集合 {self.collection_name} 不是单向量结构，无法校验维度。"
+                f"实际类型：{type(vectors_config).__name__}，需要重建集合。"
+            )
+        actual_size = vectors_config.size
         if actual_size != expected_size:
             raise RuntimeError(
                 f"集合 {self.collection_name} 的向量维度是 {actual_size}，"
@@ -189,7 +198,8 @@ class ColumnQdrantRepository:
                 with_vectors=True,
             )
             for record in records:
-                vectors[str(record.id)] = record.vector
+                # with_vectors=True 时 vector 一定存在，类型标注覆盖了关闭时的 None
+                vectors[str(record.id)] = cast(list[float], record.vector)
         return vectors
 
     async def fetch_scope_payloads(self, table_ids: list[str]) -> dict:
@@ -247,7 +257,9 @@ class ColumnQdrantRepository:
         for i in range(0, len(ids), batch_size):
             await self.client.delete(
                 collection_name=self.collection_name,
-                points_selector=models.PointIdsList(points=ids[i : i + batch_size]),
+                points_selector=models.PointIdsList(
+                    points=cast(list[int | str | UUID], ids[i : i + batch_size])
+                ),
             )
 
     async def search(

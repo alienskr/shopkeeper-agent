@@ -52,7 +52,12 @@ async def add_extra_context(state: DataAgentState, runtime: Runtime[DataAgentCon
 
         # 数据库方言和版本会影响函数名 日期运算 limit 语法等 SQL 细节
         db = await dw_mysql_repository.get_db_info()
-        db_info = DBInfoState(**db)
+        # 显式构造 TypedDict：如果仓储返回值缺键，在这里就会报错，
+        # 而不是等到提示词渲染时才发现上下文少了信息
+        db_info = DBInfoState(
+            dialect=str(db["dialect"]),
+            version=str(db["version"]),
+        )
         logger.info(f"数据库信息：{db_info}")
         logger.info(f"日期信息：{date_info}")
 

@@ -11,7 +11,7 @@ huggingface_hub 会把它包装成 502 Bad Gateway。这里补上两层保护：
 
 import asyncio
 import time
-from typing import Any, Callable, ClassVar, Optional, TypeVar
+from typing import Any, Callable, ClassVar, Optional, TypeVar, cast
 
 import httpx
 from huggingface_hub import AsyncInferenceClient, InferenceClient
@@ -60,6 +60,8 @@ class RetryingEndpointEmbeddings(HuggingFaceEndpointEmbeddings):
                     f"{delay:.0f}s 后重试 {attempt}/{self.max_attempts}"
                 )
                 time.sleep(delay)
+        # 循环次数为正时走不到这里；max_attempts 被改成 0 时给出明确错误
+        raise RuntimeError("Embedding 重试次数配置无效")
 
     async def _call_with_retry_async(
         self, func: Callable[..., Any], *args, **kwargs
@@ -77,6 +79,7 @@ class RetryingEndpointEmbeddings(HuggingFaceEndpointEmbeddings):
                     f"{delay:.0f}s 后重试 {attempt}/{self.max_attempts}"
                 )
                 await asyncio.sleep(delay)
+        raise RuntimeError("Embedding 重试次数配置无效")
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         """同步批量向量化，失败时按退避策略重试"""
@@ -84,7 +87,8 @@ class RetryingEndpointEmbeddings(HuggingFaceEndpointEmbeddings):
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         """异步批量向量化，失败时按退避策略重试"""
-        return await self._call_with_retry_async(super().aembed_documents, texts)
+        result = await self._call_with_retry_async(super().aembed_documents, texts)
+        return cast(list[list[float]], result)
 
 
 class EmbeddingClientManager:
@@ -95,10 +99,17 @@ class EmbeddingClientManager:
     probe_interval: ClassVar[float] = 2.0
 
     def __init__(self, config: EmbeddingConfig):
-        self.client: Optional[HuggingFaceEndpointEmbeddings] = None
+        self._client: Optional[HuggingFaceEndpointEmbeddings] = None
         self.config = config
         # 服务端实际加载的模型标识，来自 TEI /info。拿不到时为 None
         self.model_id: Optional[str] = None
+
+    @property
+    def client(self) -> HuggingFaceEndpointEmbeddings:
+        """返回已初始化的客户端，未初始化时给出明确错误"""
+        if self._client is None:
+            raise RuntimeError("Embedding 客户端尚未初始化，请先调用 init()")
+        return self._client
 
     def _get_url(self) -> str:
         """拼接 Embedding 服务地址"""
@@ -114,6 +125,8 @@ class EmbeddingClientManager:
         url = f"{self._get_url()}/embed"
         deadline = time.monotonic() + self.config.startup_timeout
         attempt = 0
+        # 探测失败时记录状态码或异常名，两种类型都要允许
+        status: int | str = ""
 
         while True:
             attempt += 1
@@ -178,16 +191,17 @@ class EmbeddingClientManager:
             )
         logger.info(f"Embedding 服务模型校验通过：{self.model_id}")
 
-    def init(self):
+    def init(self) -> None:
         """显式初始化客户端，避免模块导入时立即建立外部连接"""
         self._wait_until_ready()
         self._check_served_model()
 
         # LangChain 的 model 参数使用模型 ID，本地 TEI 地址交给底层推理客户端。
-        self.client = RetryingEndpointEmbeddings(model=self.config.model)
+        client = RetryingEndpointEmbeddings(model=self.config.model)
         endpoint_url = f"{self._get_url()}/embed"
-        self.client.client = InferenceClient(model=endpoint_url)
-        self.client.async_client = AsyncInferenceClient(model=endpoint_url)
+        client.client = InferenceClient(model=endpoint_url)
+        client.async_client = AsyncInferenceClient(model=endpoint_url)
+        self._client = client
 
 
 # 模块级单例，供整个项目复用同一套 Embedding 客户端管理器

@@ -60,7 +60,7 @@ async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]
             result = await chain.ainvoke({"query": query})
 
         # 通用关键词和字段值扩展词一起检索 ES，尽量提高真实取值召回率
-        keywords = set(keywords + result)
+        all_keywords = set(keywords + result)
 
         # ES 的分数是 BM25，和 Qdrant 的余弦相似度不是一个量纲。
         # 同一个 0.6 在两边严格程度完全不同，所以必须独立配置。
@@ -69,7 +69,7 @@ async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]
 
         # 用 ValueInfo.id 去重，避免多个关键词命中同一条字段值记录
         value_infos_map: dict[str, ValueInfo] = {}
-        for keyword in keywords:
+        for keyword in all_keywords:
             # 阶段预算不够一次 ES 检索时提前收尾，已召回的结果保留
             if deadline.remaining() <= 0.1:
                 logger.warning("召回阶段预算不足，提前结束取值召回")

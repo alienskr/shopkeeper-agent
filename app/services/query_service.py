@@ -14,7 +14,7 @@ from langchain_huggingface import HuggingFaceEndpointEmbeddings
 from app.agent.context import DataAgentContext
 from app.agent.eval_trace import log_stage
 from app.agent.graph import graph
-from app.agent.state import DataAgentState
+from app.agent.state import new_agent_state
 from app.conf.app_config import app_config
 from app.core.deadline import Deadline, DeadlineExceeded
 from app.repositories.es.value_es_repository import ValueESRepository
@@ -57,13 +57,7 @@ class QueryService:
         deadline = Deadline(budget.total, budget.stage_budgets())
 
         # State 只放会被图节点读写和合并的业务数据，外部工具对象不塞进 State
-        state = DataAgentState(
-            retry_count=0,
-            failure_message="",
-            degraded=False,
-            degraded_reasons=[],
-            query=query,
-        )
+        state = new_agent_state(query)
         # Context 保存本次图执行需要复用的外部依赖，节点通过 runtime.context 读取
         context = DataAgentContext(
             column_qdrant_repository=self.column_qdrant_repository,

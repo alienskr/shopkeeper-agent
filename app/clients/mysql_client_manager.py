@@ -12,6 +12,7 @@ import asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
+    AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
@@ -23,12 +24,26 @@ class MySQLClientManager:
     """管理 MySQL Engine 和 Session 工厂"""
 
     def __init__(self, config: DBConfig):
-        # Engine 是数据库连接层核心对象，底层会维护连接池
-        self.engine: AsyncEngine | None = None
-        # session_factory 用来按需创建新的 AsyncSession
-        self.session_factory = None
+        # 真正创建放到 init() 里。字段保持私有，对外只暴露非空 property，
+        # 避免每个调用点都要先判断 None 才能使用
+        self._engine: AsyncEngine | None = None
+        self._session_factory: async_sessionmaker[AsyncSession] | None = None
         # 保存数据库配置，后面拼接连接地址要用
         self.config = config
+
+    @property
+    def engine(self) -> AsyncEngine:
+        """返回已初始化的 Engine，未初始化时给出明确错误"""
+        if self._engine is None:
+            raise RuntimeError("MySQL 客户端尚未初始化，请先调用 init()")
+        return self._engine
+
+    @property
+    def session_factory(self) -> async_sessionmaker[AsyncSession]:
+        """返回已初始化的 Session 工厂，未初始化时给出明确错误"""
+        if self._session_factory is None:
+            raise RuntimeError("MySQL 客户端尚未初始化，请先调用 init()")
+        return self._session_factory
 
     def _get_url(self) -> str:
         """
@@ -37,20 +52,21 @@ class MySQLClientManager:
         """
         return f"mysql+asyncmy://{self.config.user}:{self.config.password}@{self.config.host}:{self.config.port}/{self.config.database}?charset=utf8mb4"
 
-    def init(self):
+    def init(self) -> None:
         """初始化 Engine 和 Session 工厂"""
         # 创建异步 Engine，相当于先把“数据库连接能力”准备好
-        self.engine = create_async_engine(
+        self._engine = create_async_engine(
             self._get_url(), pool_size=10, pool_pre_ping=True
         )
         # 基于 Engine 创建 Session 工厂，后面真正查库时再拿 session
-        self.session_factory = async_sessionmaker(
-            self.engine, autoflush=True, expire_on_commit=False
+        self._session_factory = async_sessionmaker(
+            self._engine, autoflush=True, expire_on_commit=False
         )
 
-    async def close(self):
-        """释放连接池资源"""
-        await self.engine.dispose()
+    async def close(self) -> None:
+        """释放连接池资源；未初始化时什么也不做"""
+        if self._engine is not None:
+            await self._engine.dispose()
 
 
 # 一套连元数据库，一套连数仓模拟库

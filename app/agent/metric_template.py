@@ -84,9 +84,11 @@ def build_metric_hints(
 
         # type / expr / filters 是给程序看的中间形态，模型看到的是算好的表达式。
         # 把中间形态留在提示词里只会让模型再猜一遍 AGGREGATE_FUNCTIONS 的含义。
+        # filters 先从 TypedDict 取出再删，避免从 dict[str, object] 里 pop 后丢类型
+        filters = metric_info.get("filters")
         hint.pop("type", None)
         hint.pop("expr", None)
-        filters = hint.pop("filters", None)
+        hint.pop("filters", None)
 
         if expr is None:
             # 自然语言路径：不额外加字段，保持和改造前完全一致的提示词形态

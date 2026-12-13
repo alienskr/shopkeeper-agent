@@ -17,6 +17,7 @@ import hashlib
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from typing import Literal, cast
 
 from langchain_huggingface import HuggingFaceEndpointEmbeddings
 from omegaconf import OmegaConf
@@ -37,6 +38,9 @@ from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepositor
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 from app.services.metric_validator import validate_metrics
+
+# 构建入口只会用到这两种模式：--rebuild 时重建，否则只做一致性校验
+BuildMode = Literal["check", "rebuild"]
 
 
 class MetaKnowledgeService:
@@ -70,10 +74,12 @@ class MetaKnowledgeService:
         self, meta_config: MetaConfig
     ) -> list[ColumnInfo]:
         """把配置里的表字段信息补齐后写入 Meta MySQL"""
+        # tables / metrics 在配置里允许为空，统一在这一层收敛成空列表
+        tables = meta_config.tables or []
         table_infos: list[TableInfo] = []
         column_infos: list[ColumnInfo] = []
 
-        for table in meta_config.tables:
+        for table in tables:
             # 先把配置里的表定义整理成业务实体，后面统一交给 Meta Repository 落库
             table_info = TableInfo(
                 id=table.name,
@@ -114,12 +120,15 @@ class MetaKnowledgeService:
         self, meta_config: MetaConfig, column_infos: list[ColumnInfo]
     ):
         """清理配置里已经删掉的字段，范围限定在本次声明的表内"""
-        table_ids = [table.name for table in meta_config.tables]
+        tables = meta_config.tables or []
+        table_ids = [table.name for table in tables]
         expected_ids = {column_info.id for column_info in column_infos}
         existing_ids = await self.meta_mysql_repository.get_column_ids_by_table_ids(
             table_ids
         )
-        stale_ids = [column_id for column_id in existing_ids if column_id not in expected_ids]
+        stale_ids = [
+            column_id for column_id in existing_ids if column_id not in expected_ids
+        ]
         if stale_ids:
             await self.meta_mysql_repository.delete_column_infos(stale_ids)
             await self.meta_mysql_repository.session.commit()
@@ -145,7 +154,9 @@ class MetaKnowledgeService:
                     "id": build_point_id(entity_id, kind, text),
                     "kind": kind,
                     "embedding_text": text,
-                    "payload": build_payload(entity_payload, kind, text, embedding_model),
+                    "payload": build_payload(
+                        entity_payload, kind, text, embedding_model
+                    ),
                 }
             )
         return points
@@ -168,9 +179,7 @@ class MetaKnowledgeService:
             *[(KIND_ALIAS, alias) for alias in metric_info.alias],
         ]
 
-    async def _sync_points(
-        self, repository, points: list[dict], label: str
-    ) -> dict:
+    async def _sync_points(self, repository, points: list[dict], label: str) -> dict:
         """把点写入 Qdrant，只对内容真的变了的点调用 Embedding
 
         分四种情况：
@@ -188,9 +197,10 @@ class MetaKnowledgeService:
             old_payload = existing.get(point["id"])
             if old_payload is None:
                 to_embed.append(point)
-            elif old_payload.get(PAYLOAD_CONTENT_HASH) != point["payload"][
-                PAYLOAD_CONTENT_HASH
-            ]:
+            elif (
+                old_payload.get(PAYLOAD_CONTENT_HASH)
+                != point["payload"][PAYLOAD_CONTENT_HASH]
+            ):
                 # 文本变了，旧向量作废
                 to_embed.append(point)
             elif old_payload == point["payload"]:
@@ -251,7 +261,10 @@ class MetaKnowledgeService:
         return self._probed_size
 
     async def _save_column_info_to_qdrant(
-        self, meta_config: MetaConfig, column_infos: list[ColumnInfo], ensure_mode: str = "check"
+        self,
+        meta_config: MetaConfig,
+        column_infos: list[ColumnInfo],
+        ensure_mode: BuildMode = "check",
     ):
         """把字段元数据推进成向量点，并清理配置里已经删除的点"""
         await self.column_qdrant_repository.ensure_collection(
@@ -275,7 +288,8 @@ class MetaKnowledgeService:
         )
 
         # 删除检测：本表的范围内，库里有但这次算不出来的点就是幽灵点
-        table_ids = [table.name for table in meta_config.tables]
+        tables = meta_config.tables or []
+        table_ids = [table.name for table in tables]
         existing = await self.column_qdrant_repository.fetch_scope_payloads(table_ids)
         expected_ids = {point["id"] for point in points}
         stale_ids = [point_id for point_id in existing if point_id not in expected_ids]
@@ -293,14 +307,18 @@ class MetaKnowledgeService:
         return stats
 
     async def _save_value_info_to_es(
-        self, meta_config: MetaConfig, column_infos: list[ColumnInfo], ensure_mode: str = "check"
+        self,
+        meta_config: MetaConfig,
+        column_infos: list[ColumnInfo],
+        ensure_mode: BuildMode = "check",
     ):
         """把允许同步的字段真实取值写入 ES，并清理取值里已经消失的文档"""
         await self.value_es_repository.ensure_index(mode=ensure_mode)
+        tables = meta_config.tables or []
 
         # 不是所有字段都要同步真实值，是否同步由配置里的 sync 显式控制
         column2sync: dict[str, bool] = {}
-        for table in meta_config.tables:
+        for table in tables:
             for column in table.columns:
                 column2sync[f"{table.name}.{column.name}"] = column.sync
 
@@ -310,10 +328,8 @@ class MetaKnowledgeService:
             if not sync:
                 continue
             # 这里拿的是字段真实值全集，不再是第 8 章里的少量 examples
-            current_column_values = (
-                await self.dw_mysql_repository.get_column_values(
-                    column_info.table_id, column_info.name, 100000
-                )
+            current_column_values = await self.dw_mysql_repository.get_column_values(
+                column_info.table_id, column_info.name, 100000
             )
             value_infos.extend(
                 ValueInfo(
@@ -327,7 +343,7 @@ class MetaKnowledgeService:
         # 先取现有文档 id 再写入，顺序不能反：写入后再取会把新文档也算成「已存在」。
         # 范围按本次声明的表来取，而不是按本次 sync 字段：某个字段从配置里整个删掉后，
         # 它已经不在 column_infos 里，只有按表前缀才能找到它的历史文档。
-        table_ids = [table.name for table in meta_config.tables]
+        table_ids = [table.name for table in tables]
         existing_ids = await self.value_es_repository.fetch_ids_by_table_ids(table_ids)
         await self.value_es_repository.index(value_infos)
 
@@ -343,14 +359,15 @@ class MetaKnowledgeService:
         self, meta_config: MetaConfig, column_infos: list[ColumnInfo]
     ) -> list[MetricInfo]:
         """把配置里的指标信息和字段依赖关系写入 Meta MySQL"""
+        metrics = meta_config.metrics or []
         # 校验必须在写入之前：脏配置一旦入库，运行期只会表现为「答案不对劲」，
         # 排查成本远高于构建期直接终止
-        validate_metrics(meta_config.metrics, column_infos)
+        validate_metrics(metrics, column_infos)
 
         metric_infos: list[MetricInfo] = []
         column_metrics: list[ColumnMetric] = []
 
-        for metric in meta_config.metrics:
+        for metric in metrics:
             # MetricInfo 表达指标本身，当前直接用指标名作为稳定业务 id
             metric_info = MetricInfo(
                 id=metric.name,
@@ -375,8 +392,10 @@ class MetaKnowledgeService:
             (column_metric.column_id, column_metric.metric_id)
             for column_metric in column_metrics
         }
-        existing_pairs = await self.meta_mysql_repository.get_column_metrics_by_metric_ids(
-            metric_ids
+        existing_pairs = (
+            await self.meta_mysql_repository.get_column_metrics_by_metric_ids(
+                metric_ids
+            )
         )
 
         # 指标本身和字段关系要放在同一笔事务里，避免只写入其中一部分
@@ -396,7 +415,7 @@ class MetaKnowledgeService:
         return metric_infos
 
     async def _save_metrics_to_qdrant(
-        self, metric_infos: list[MetricInfo], ensure_mode: str = "check"
+        self, metric_infos: list[MetricInfo], ensure_mode: BuildMode = "check"
     ):
         """把指标元数据推进成向量点，并清理配置里已经删除的点"""
         await self.metric_qdrant_repository.ensure_collection(
@@ -442,12 +461,14 @@ class MetaKnowledgeService:
         只在 --prune 模式下执行。默认不删，避免拿一份只含部分表的配置去跑时
         把其它配置构建进来的数据全部清掉。
         """
-        declared_tables = {table.name for table in meta_config.tables}
+        declared_tables = {table.name for table in (meta_config.tables or [])}
         db_tables = set(await self.meta_mysql_repository.get_all_table_ids())
         removed_tables = sorted(db_tables - declared_tables)
         if removed_tables:
-            removed_columns = await self.meta_mysql_repository.get_column_ids_by_table_ids(
-                removed_tables
+            removed_columns = (
+                await self.meta_mysql_repository.get_column_ids_by_table_ids(
+                    removed_tables
+                )
             )
             # 先删下游再删表本身
             await self.meta_mysql_repository.delete_column_infos(removed_columns)
@@ -468,7 +489,7 @@ class MetaKnowledgeService:
                 f"prune：移除表 {len(removed_tables)} 张，字段 {len(removed_columns)} 个"
             )
 
-        declared_metrics = {metric.name for metric in meta_config.metrics}
+        declared_metrics = {metric.name for metric in (meta_config.metrics or [])}
         db_metrics = set(await self.meta_mysql_repository.get_all_metric_ids())
         removed_metrics = sorted(db_metrics - declared_metrics)
         if removed_metrics:
@@ -495,7 +516,7 @@ class MetaKnowledgeService:
         用于同名集合整批重算这类「存量数据全部作废」的场景。
         换 Embedding 模型不需要 rebuild：集合名带模型短名，会自动落到新集合。
         """
-        ensure_mode = "rebuild" if rebuild else "check"
+        ensure_mode: BuildMode = "rebuild" if rebuild else "check"
         config_hash = hashlib.sha256(config_path.read_bytes()).hexdigest()
         state_key = str(config_path)
 
@@ -510,7 +531,9 @@ class MetaKnowledgeService:
 
         context = OmegaConf.load(config_path)
         schema = OmegaConf.structured(MetaConfig)
-        meta_config: MetaConfig = OmegaConf.to_object(OmegaConf.merge(schema, context))
+        meta_config = cast(
+            MetaConfig, OmegaConf.to_object(OmegaConf.merge(schema, context))
+        )
 
         try:
             # 本次构建产生的字段信息。配置只写 metrics 不写 tables 时，

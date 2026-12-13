@@ -93,15 +93,15 @@ async def merge_retrieved_info(
             if column_id not in retrieved_column_infos_map:
                 # 同上：ES 里的 column_id 在元数据库中不存在时跳过，
                 # 不能让 None 进入后续的 .examples 访问。
-                column_info: (
+                value_column_info: (
                     ColumnInfo | None
                 ) = await meta_mysql_repository.get_column_info_by_id(column_id)
-                if column_info is None:
+                if value_column_info is None:
                     logger.warning(
                         f"字段取值命中的 column_id={column_id} 在元数据库中不存在，已跳过"
                     )
                     continue
-                retrieved_column_infos_map[column_id] = column_info
+                retrieved_column_infos_map[column_id] = value_column_info
 
             # 去重但保持召回顺序。这里不再原地修改 ColumnInfo.examples，
             # 那个 list 是从 Qdrant payload 反序列化来的，改它会污染召回结果。

@@ -62,7 +62,7 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
             result = await chain.ainvoke({"query": query})
 
         # 原始关键词和 LLM 扩展词一起参与召回；set 去重，避免重复请求同一关键词
-        keywords = set(keywords + result)
+        all_keywords = set(keywords + result)
 
         # 检索参数从配置读，不写死在仓储默认值里。
         # 节点是「选多少」的决策方：它知道这次召回是字段、指标还是取值，
@@ -73,19 +73,19 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
 
         # 用字段 id 做唯一键，因为多个关键词、同一字段的多个向量点都可能命中同一个字段
         column_info_map: dict[str, ColumnInfo] = {}
-        for keyword in keywords:
+        for keyword in all_keywords:
             # 阶段预算不够一次 embedding + 检索时提前收尾，已召回的结果保留
             if deadline.remaining() <= 0.2:
                 logger.warning("召回阶段预算不足，提前结束字段召回")
                 break
             # 查询词必须先转成向量，才能和第 9 章写入 Qdrant 的字段向量做相似度检索
             embedding = await embedding_client.aembed_query(keyword)
-            current_column_infos: list[ColumnInfo] = (
-                await column_qdrant_repository.search(
-                    embedding,
-                    score_threshold=column_recall_config.score_threshold,
-                    limit=column_recall_config.limit,
-                )
+            current_column_infos: list[
+                ColumnInfo
+            ] = await column_qdrant_repository.search(
+                embedding,
+                score_threshold=column_recall_config.score_threshold,
+                limit=column_recall_config.limit,
             )
             for column_info in current_column_infos:
                 if column_info.id not in column_info_map:
