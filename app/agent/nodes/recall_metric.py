@@ -6,13 +6,19 @@
 实现路径和字段召回类似：关键词扩展 -> Embedding -> Qdrant 相似度检索 -> MetricInfo 去重
 """
 
+import time
+
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
-from app.agent.llm import llm
+from app.agent.eval_trace import log_recall, log_stage
+from app.agent.llm import llm_diverse
+from app.agent.recall_fallback import degraded_result
 from app.agent.state import DataAgentState
+from app.conf.app_config import app_config
+from app.core.deadline import deadline_from
 from app.core.log import logger
 from app.entities.metric_info import MetricInfo
 from app.prompt.prompt_loader import load_prompt
@@ -24,8 +30,11 @@ async def recall_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
     writer = runtime.stream_writer
     step = "召回指标信息"
     writer({"type": "progress", "step": step, "status": "running"})
+    started = time.perf_counter()
+    deadline = deadline_from(runtime.context)
 
     try:
+        deadline.begin_stage("recall")
         # query 用于让 LLM 生成指标层检索词，keywords 来自上游的通用关键词抽取
         query = state["query"]
         keywords = state["keywords"]
@@ -41,31 +50,52 @@ async def recall_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
         # 指标扩展 prompt 要求只输出 JSON 数组，解析后 result 就是 list[str]
         output_parser = JsonOutputParser()
         # LCEL 管道：填充提示词 -> 调用模型 -> 解析 JSON
-        chain = prompt | llm | output_parser
+        # 关键词扩展需要多样性，用 high-temperature 的实例
+        chain = prompt | llm_diverse | output_parser
 
-        result = await chain.ainvoke({"query": query})
+        if deadline.expired():
+            logger.warning("召回阶段预算耗尽，跳过指标关键词扩展")
+            result = []
+        else:
+            result = await chain.ainvoke({"query": query})
 
         # 通用关键词和指标扩展词都参与召回，提升同义指标的命中率
         keywords = set(keywords + result)
 
+        # 指标库只有个位数，limit 对它实际影响很小，但阈值必须和字段库分开配：
+        # 两个库的点数和文本长度不同，同样 0.6 的严格程度不一样
+        recall_config = runtime.context.get("recall_config") or app_config.recall
+        metric_recall_config = recall_config.metric
+
         # 用指标 id 做唯一键，避免多个关键词命中同一个指标时重复写入 state
         metric_info_map: dict[str, MetricInfo] = {}
         for keyword in keywords:
+            # 阶段预算不够一次 embedding + 检索时提前收尾，已召回的结果保留
+            if deadline.remaining() <= 0.2:
+                logger.warning("召回阶段预算不足，提前结束指标召回")
+                break
             # 指标库是向量集合，查询词必须先 Embedding 成 query vector
             embedding = await embedding_client.aembed_query(keyword)
-            current_metric_infos: list[
-                MetricInfo
-            ] = await metric_qdrant_repository.search(embedding)
+            current_metric_infos: list[MetricInfo] = (
+                await metric_qdrant_repository.search(
+                    embedding,
+                    score_threshold=metric_recall_config.score_threshold,
+                    limit=metric_recall_config.limit,
+                )
+            )
             for metric_info in current_metric_infos:
                 if metric_info.id not in metric_info_map:
                     metric_info_map[metric_info.id] = metric_info
 
         # 写回 state 的是业务实体列表，后续过滤节点不需要关心 Qdrant 原始 point 结构
         retrieved_metric_infos: list[MetricInfo] = list(metric_info_map.values())
-        logger.info(f"检索到指标信息：{list(metric_info_map.keys())}")
+        log_recall("metric", (metric_info.id for metric_info in retrieved_metric_infos))
         writer({"type": "progress", "step": step, "status": "success"})
         return {"retrieved_metric_infos": retrieved_metric_infos}
     except Exception as e:
-        logger.error(f"{step} failed: {e}")
+        # 召回失败不中断链路：其它两路的结果仍然有价值。
+        # 但降级必须可见，否则用户会在不知情的情况下拿到残缺上下文生成的结果。
         writer({"type": "progress", "step": step, "status": "error"})
-        raise
+        return degraded_result(step, e, "retrieved_metric_infos")
+    finally:
+        log_stage("recall_metric", time.perf_counter() - started)

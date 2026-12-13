@@ -35,7 +35,10 @@ CREATE TABLE metric_info
     name             VARCHAR(128) COMMENT '指标名称',
     description      TEXT COMMENT '指标描述',
     relevant_columns JSON COMMENT '关联的列',
-    alias            JSON COMMENT '指标别名'
+    alias            JSON COMMENT '指标别名',
+    type             VARCHAR(32) COMMENT '聚合方式(sum/avg/count/count_distinct)',
+    expr             VARCHAR(128) COMMENT '聚合表达式',
+    filters          JSON COMMENT '固定过滤条件'
 );
 
 
@@ -45,4 +48,14 @@ CREATE TABLE column_metric
     column_id VARCHAR(64) COMMENT '列编号',
     metric_id VARCHAR(64) COMMENT '指标编号',
     PRIMARY KEY (column_id, metric_id)
+);
+
+
+DROP TABLE IF EXISTS build_state;
+CREATE TABLE build_state
+(
+    config_path VARCHAR(255) PRIMARY KEY COMMENT '配置文件路径',
+    config_hash VARCHAR(64) NOT NULL COMMENT '配置文件内容的 sha256',
+    built_at    DATETIME     NOT NULL COMMENT '最近一次构建完成时间',
+    status      VARCHAR(32)  NOT NULL COMMENT 'SUCCESS / FAILED'
 );

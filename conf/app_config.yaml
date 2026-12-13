@@ -1,3 +1,5 @@
+timezone: Asia/Shanghai
+
 logging:
   file:
     enable: true
@@ -19,14 +21,18 @@ db_meta:
 db_dw:
   host: localhost
   port: 3306
-  user: didilili
+  # 问数链路只读。写操作由数据库权限拒绝，是企业里唯一不可绕过的边界
+  user: dw_reader
   password: dili123
   database: dw
 
 qdrant:
   host: localhost
   port: 6333
-  embedding_size: 1024
+  # 单次请求超时。重试 3 次 + 退避 1.5 秒，最坏总延迟 4.5 秒，
+  # 三路召回并行，总延迟取这个值
+  timeout: 1.0
+  # 不配向量维度：维度是 Embedding 模型输出的属性，构建和启动时探测
 
 embedding:
   host: localhost
@@ -37,8 +43,52 @@ es:
   host: localhost
   port: 9200
   index_name: data_agent
+  # 单次请求 2 秒、最多重试 1 次：最坏约 4 秒，落在召回阶段预算内
+  request_timeout: 2
+  max_retries: 1
 
 llm:
-  model_name: Pro/zai-org/GLM-5.1
+  model_name: deepseek/deepseek-v4.1-flash
   api_key: ${oc.env:LLM_API_KEY}
-  base_url: https://api.siliconflow.cn/v1
+  base_url: https://api.commandcode.ai/provider/v1
+  # SQL 生成、过滤、修正要可复现，关闭随机发散
+  temperature: 0
+  # 关键词扩展要多样性：T=0 每次吐同样几个词，召回覆盖面被压窄
+  diverse_temperature: 0.7
+  # SDK 内部重试次数。和请求总预算冲突的重试不能留默认值
+  max_retries: 1
+
+# 一次问数请求的时间预算，单位秒
+# 阶段预算之和不超过 total：召回 10 + 过滤 8 + SQL 12 = 30
+# 数值来自阶段耗时观测，换模型或改检索参数后要重新看日志
+request_budget:
+  total: 30
+  recall: 10
+  filter: 8
+  sql: 12
+
+# 三路召回各自的检索参数。必须分开配：
+# - Qdrant 的余弦相似度和 ES 的 BM25 不是一个量纲，同一个 0.6 严格程度完全不同
+# - 指标库只有个位数，limit=20 等于全返回；字段库几十个，同样参数下区分度高很多
+#
+# 字段召回的 0.5 来自第 46 项的节点层扫描（eval/l2_threshold_scan.py）：
+#   阈值   字段召回率  召回精度  平均候选数
+#   0.40    100%      22.9%    15.9
+#   0.50    100%      24.6%    14.9    <- 选这里
+#   0.60     88%      36.2%     8.8    <- 旧值，召回率不达 0.9
+#   0.70     83%      54.0%     5.3
+# 0.5 是拐点：再降候选数涨而召回率不涨，再升召回率掉到 0.9 以下。
+recall:
+  column:
+    score_threshold: 0.5
+    limit: 20
+  # 指标库只有 2 个指标，limit=20 等于全返回，阈值实际不起作用。
+  # 保留 0.6，等指标库扩大后再重新扫。
+  metric:
+    score_threshold: 0.6
+    limit: 20
+  # ES 的分数是 BM25，和余弦相似度不可比。这个值还没有扫过，
+  # 需要在 L2 里单独做一次取值召回扫描才能定。
+  value:
+    score_threshold: 0.6
+    limit: 20

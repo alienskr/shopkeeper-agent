@@ -9,6 +9,7 @@ import jieba.analyse
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
+from app.agent.eval_trace import log_request
 from app.agent.state import DataAgentState
 from app.core.log import logger
 
@@ -22,6 +23,8 @@ async def extract_keywords(state: DataAgentState, runtime: Runtime[DataAgentCont
 
     try:
         query = state["query"]
+        # 原始问题是失败样本回流的入口，整条链路最早能拿到它的位置就是这里
+        log_request(query)
 
         # 只保留更可能承载业务含义的词性，减少“的、帮我、一下”这类无检索价值的噪声
         allow_pos = (

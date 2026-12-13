@@ -22,3 +22,20 @@ repos:
         language: system
         types_or: [python, pyi]
         require_serial: true
+
+      # 第 49 项：评测门禁。跑 L1（秒级、不调 LLM），和 eval/baseline.json 比，
+      # 召回率退步就阻断提交。
+      #
+      # 只在代码或元数据配置改动时触发：改 README、改前端不跑评测。
+      # meta_config.yaml 也在 files 里，因为它改了别名、sync、指标依赖字段
+      # 会直接影响召回，这类改动比代码改动更隐蔽。
+      #
+      # 依赖 Qdrant 和 embedding 服务。服务没起时门禁自动跳过并打印提示，
+      # 不阻断提交 —— 强制起服务拦每一次提交的结果是大家用 --no-verify 绕过。
+      - id: eval-gate
+        name: eval gate (L1 recall regression)
+        entry: uv run --frozen --cache-dir .uv-cache python eval/gate.py
+        language: system
+        files: ^(app/|conf/|prompts/|eval/)
+        pass_filenames: false
+        require_serial: true

@@ -1,0 +1,517 @@
+- id: q01
+  question: 华北地区的销售总额是多少
+  expect: answer
+  difficulty: multi
+  stage: metric
+  metric: GMV
+  gold_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+  forbidden_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_quantity\s*\)'
+  gold_tables: [fact_order, dim_region]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.region_id
+    - dim_region.region_name
+    - dim_region.region_id
+  gold_sql: |
+    select sum(o.order_amount)
+    from fact_order o
+    join dim_region r on o.region_id = r.region_id
+    where r.region_name = '华北'
+  gold_result:
+    - { v: 41099.5 }
+
+- id: q02
+  question: 2025年1月的GMV是多少
+  expect: answer
+  difficulty: multi
+  stage: time
+  metric: GMV
+  gold_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+  forbidden_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_quantity\s*\)'
+  gold_tables: [fact_order, dim_date]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.date_id
+    - dim_date.year
+    - dim_date.month
+    - dim_date.date_id
+  gold_sql: |
+    select sum(o.order_amount)
+    from fact_order o
+    join dim_date d on o.date_id = d.date_id
+    where d.year = 2025 and d.month = 1
+  gold_result:
+    - { v: 109030.5 }
+
+- id: q03
+  question: 客单价是多少
+  expect: answer
+  difficulty: single
+  stage: metric
+  metric: AOV
+  gold_sql_pattern:
+    - 'AVG\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+  forbidden_sql_pattern:
+    # AOV 必须是 AVG。用 SUM 一定错，用 order_quantity 也一定错
+    - 'SUM\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+    - 'AVG\s*\(\s*(?:\w+\.)?order_quantity\s*\)'
+  gold_tables: [fact_order]
+  gold_columns:
+    - fact_order.order_amount
+  gold_sql: |
+    select avg(order_amount) from fact_order
+  gold_result:
+    - { v: 2427.473913043478 }
+
+- id: q04
+  question: 一共有多少笔订单
+  expect: answer
+  difficulty: single
+  stage: metric
+  gold_tables: [fact_order]
+  gold_columns:
+    - fact_order.order_id
+  gold_sql: |
+    select count(*) from fact_order
+  gold_result:
+    - { v: 115 }
+
+- id: q05
+  question: 总共卖出了多少件商品
+  expect: answer
+  difficulty: single
+  stage: metric
+  gold_tables: [fact_order]
+  gold_columns:
+    - fact_order.order_quantity
+  gold_sql: |
+    select sum(order_quantity) from fact_order
+  gold_result:
+    - { v: 622 }
+
+- id: q06
+  question: 华北地区2025年2月的订单数
+  expect: answer
+  difficulty: multi
+  stage: time
+  gold_tables: [fact_order, dim_region, dim_date]
+  gold_columns:
+    - fact_order.order_id
+    - fact_order.region_id
+    - fact_order.date_id
+    - dim_region.region_name
+    - dim_region.region_id
+    - dim_date.year
+    - dim_date.month
+    - dim_date.date_id
+  gold_sql: |
+    select count(*)
+    from fact_order o
+    join dim_region r on o.region_id = r.region_id
+    join dim_date d on o.date_id = d.date_id
+    where r.region_name = '华北' and d.year = 2025 and d.month = 2
+  gold_result:
+    - { v: 6 }
+
+- id: q07
+  question: 华东地区的销售额是多少
+  expect: answer
+  difficulty: multi
+  stage: metric
+  metric: GMV
+  gold_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+  forbidden_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_quantity\s*\)'
+  gold_tables: [fact_order, dim_region]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.region_id
+    - dim_region.region_name
+    - dim_region.region_id
+  gold_sql: |
+    select sum(o.order_amount)
+    from fact_order o
+    join dim_region r on o.region_id = r.region_id
+    where r.region_name = '华东'
+  gold_result:
+    - { v: 107373 }
+
+- id: q08
+  question: 哪个商品的销售额最高
+  expect: answer
+  difficulty: multi
+  stage: dimension
+  gold_tables: [fact_order, dim_product]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.product_id
+    - dim_product.product_name
+    - dim_product.product_id
+  gold_sql: |
+    select p.product_name, sum(o.order_amount) as v
+    from fact_order o
+    join dim_product p on o.product_id = p.product_id
+    group by p.product_name
+    order by v desc
+    limit 1
+  gold_result:
+    - { name: iPhone 15 Pro, v: 71992 }
+
+- id: q09
+  question: 各品类的销售额分别是多少
+  expect: answer
+  difficulty: multi
+  stage: dimension
+  gold_tables: [fact_order, dim_product]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.product_id
+    - dim_product.category
+    - dim_product.product_id
+  gold_sql: |
+    select p.category, sum(o.order_amount) as v
+    from fact_order o
+    join dim_product p on o.product_id = p.product_id
+    group by p.category
+  gold_result:
+    - { name: 手机数码, v: 194771 }
+    - { name: 家用电器, v: 60788 }
+    - { name: 鞋靴, v: 13188 }
+    - { name: 服饰, v: 6683 }
+    - { name: 食品饮料, v: 2490 }
+    - { name: 休闲零食, v: 1239.5 }
+
+- id: q10
+  question: 各会员等级的客户数分别是多少
+  expect: answer
+  difficulty: single
+  stage: dimension
+  gold_tables: [dim_customer]
+  gold_columns:
+    - dim_customer.member_level
+    - dim_customer.customer_id
+  gold_sql: |
+    select member_level, count(*) as v
+    from dim_customer
+    group by member_level
+  gold_result:
+    - { name: 黄金, v: 6 }
+    - { name: 白银, v: 5 }
+    - { name: 青铜, v: 5 }
+    - { name: 铂金, v: 4 }
+
+- id: q11
+  question: 男女客户各有多少人
+  expect: answer
+  difficulty: single
+  stage: dimension
+  gold_tables: [dim_customer]
+  gold_columns:
+    - dim_customer.gender
+    - dim_customer.customer_id
+  gold_sql: |
+    select gender, count(*) as v
+    from dim_customer
+    group by gender
+  gold_result:
+    - { name: 男, v: 10 }
+    - { name: 女, v: 10 }
+
+- id: q12
+  question: 苹果品牌的销售额是多少
+  expect: answer
+  difficulty: multi
+  stage: value
+  gold_tables: [fact_order, dim_product]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.product_id
+    - dim_product.brand
+    - dim_product.product_id
+  gold_sql: |
+    select sum(o.order_amount)
+    from fact_order o
+    join dim_product p on o.product_id = p.product_id
+    where p.brand = '苹果'
+  gold_result:
+    - { v: 71992 }
+
+- id: q13
+  question: 华东地区的平均订单金额
+  expect: answer
+  difficulty: multi
+  stage: metric
+  metric: AOV
+  gold_sql_pattern:
+    - 'AVG\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+  forbidden_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+    - 'AVG\s*\(\s*(?:\w+\.)?order_quantity\s*\)'
+  gold_tables: [fact_order, dim_region]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.region_id
+    - dim_region.region_name
+    - dim_region.region_id
+  gold_sql: |
+    select avg(o.order_amount)
+    from fact_order o
+    join dim_region r on o.region_id = r.region_id
+    where r.region_name = '华东'
+  gold_result:
+    - { v: 2440.2954545454545 }
+
+- id: q14
+  question: 上海市的订单总额
+  expect: answer
+  difficulty: multi
+  stage: value
+  gold_tables: [fact_order, dim_region]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.region_id
+    - dim_region.province
+    - dim_region.region_id
+  gold_sql: |
+    select sum(o.order_amount)
+    from fact_order o
+    join dim_region r on o.region_id = r.region_id
+    where r.province = '上海市'
+  gold_result:
+    - { v: 60210 }
+
+- id: q15
+  question: 黄金会员的消费总额
+  expect: answer
+  difficulty: multi
+  stage: value
+  gold_tables: [fact_order, dim_customer]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.customer_id
+    - dim_customer.member_level
+    - dim_customer.customer_id
+  gold_sql: |
+    select sum(o.order_amount)
+    from fact_order o
+    join dim_customer c on o.customer_id = c.customer_id
+    where c.member_level = '黄金'
+  gold_result:
+    - { v: 100178.5 }
+
+- id: q16
+  question: 2025年第一季度每个月的销售额
+  expect: answer
+  difficulty: multi
+  stage: time
+  gold_tables: [fact_order, dim_date]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.date_id
+    - dim_date.month
+    - dim_date.year
+    - dim_date.quarter
+    - dim_date.date_id
+  gold_sql: |
+    select d.month, sum(o.order_amount) as v
+    from fact_order o
+    join dim_date d on o.date_id = d.date_id
+    where d.year = 2025 and d.quarter = 'Q1'
+    group by d.month
+  # 月份写成列表：整数 1 和 '2025-01' 都是合法表达，
+  # 评测比的是数值对不对，不是月份格式
+  gold_result:
+    - { name: [1, "2025-01", "2025年1月"], v: 109030.5 }
+    - { name: [2, "2025-02", "2025年2月"], v: 80009 }
+    - { name: [3, "2025-03", "2025年3月"], v: 90120 }
+
+- id: q17
+  question: 销量前三的商品是哪些
+  expect: answer
+  difficulty: multi
+  stage: dimension
+  gold_tables: [fact_order, dim_product]
+  gold_columns:
+    - fact_order.order_quantity
+    - fact_order.product_id
+    - dim_product.product_name
+    - dim_product.product_id
+  gold_sql: |
+    select p.product_name, sum(o.order_quantity) as v
+    from fact_order o
+    join dim_product p on o.product_id = p.product_id
+    group by p.product_name
+    order by v desc
+    limit 3
+  gold_result:
+    - { name: 蒙牛纯牛奶 250ml*12, v: 183 }
+    - { name: 奥利奥巧克力夹心饼干, v: 167 }
+    - { name: 乐事原味薯片 150g, v: 131 }
+
+- id: q18
+  question: 有多少个客户下过单
+  expect: answer
+  difficulty: single
+  stage: metric
+  gold_tables: [fact_order]
+  gold_columns:
+    - fact_order.customer_id
+  gold_sql: |
+    select count(distinct customer_id) from fact_order
+  gold_result:
+    - { v: 20 }
+
+- id: q19
+  question: 各地区的销售额分别是多少
+  expect: answer
+  difficulty: multi
+  stage: dimension
+  gold_tables: [fact_order, dim_region]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.region_id
+    - dim_region.region_name
+    - dim_region.region_id
+  gold_sql: |
+    select r.region_name, sum(o.order_amount) as v
+    from fact_order o
+    join dim_region r on o.region_id = r.region_id
+    group by r.region_name
+  gold_result:
+    - { name: 华东, v: 107373 }
+    - { name: 华南, v: 70202 }
+    - { name: 华北, v: 41099.5 }
+    - { name: 西南, v: 31528 }
+    - { name: 华中, v: 28957 }
+
+- id: q20
+  question: 华南地区的客单价是多少
+  expect: answer
+  difficulty: multi
+  stage: metric
+  metric: AOV
+  gold_sql_pattern:
+    - 'AVG\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+  forbidden_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+    - 'AVG\s*\(\s*(?:\w+\.)?order_quantity\s*\)'
+  gold_tables: [fact_order, dim_region]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.region_id
+    - dim_region.region_name
+    - dim_region.region_id
+  gold_sql: |
+    select avg(o.order_amount)
+    from fact_order o
+    join dim_region r on o.region_id = r.region_id
+    where r.region_name = '华南'
+  gold_result:
+    - { v: 2700.076923076923 }
+
+- id: q21
+  question: 2025年1月的平均订单金额是多少
+  expect: answer
+  difficulty: multi
+  stage: time
+  metric: AOV
+  gold_sql_pattern:
+    - 'AVG\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+  forbidden_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+    - 'AVG\s*\(\s*(?:\w+\.)?order_quantity\s*\)'
+  gold_tables: [fact_order, dim_date]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.date_id
+    - dim_date.year
+    - dim_date.month
+    - dim_date.date_id
+  gold_sql: |
+    select avg(o.order_amount)
+    from fact_order o
+    join dim_date d on o.date_id = d.date_id
+    where d.year = 2025 and d.month = 1
+  gold_result:
+    - { v: 2725.7625 }
+
+- id: q22
+  question: 华北地区的GMV
+  expect: answer
+  difficulty: multi
+  stage: metric
+  metric: GMV
+  gold_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+  forbidden_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_quantity\s*\)'
+  gold_tables: [fact_order, dim_region]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.region_id
+    - dim_region.region_name
+    - dim_region.region_id
+  gold_sql: |
+    select sum(o.order_amount)
+    from fact_order o
+    join dim_region r on o.region_id = r.region_id
+    where r.region_name = '华北'
+  gold_result:
+    - { v: 41099.5 }
+
+# ---- 时间维度追问：验证第 26 项确定性补齐的价值 ----
+# 这两条问法不含金额/数量词，向量召回容易漏 dim_date 的时间列，
+# 靠 measure + 时间列补齐才有得选。
+
+- id: q23
+  question: 2025年各季度的销售额
+  expect: answer
+  difficulty: multi
+  stage: time
+  metric: GMV
+  gold_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_amount\s*\)'
+  forbidden_sql_pattern:
+    - 'SUM\s*\(\s*(?:\w+\.)?order_quantity\s*\)'
+  gold_tables: [fact_order, dim_date]
+  gold_columns:
+    - fact_order.order_amount
+    - fact_order.date_id
+    - dim_date.quarter
+    - dim_date.year
+    - dim_date.date_id
+  gold_sql: |
+    select d.quarter, sum(o.order_amount) as v
+    from fact_order o
+    join dim_date d on o.date_id = d.date_id
+    where d.year = 2025
+    group by d.quarter
+  gold_result:
+    - { name: Q1, v: 279159.5 }
+
+# ---- 负样本：知识库里没有的表或指标，正确行为是明确告知无法回答 ----
+
+- id: n01
+  question: 上个月的退货率是多少
+  expect: refuse
+  difficulty: single
+  stage: metric
+  gold_tables: []
+  gold_columns: []
+  gold_sql: ""
+  gold_result: []
+
+- id: n02
+  question: 各仓库的库存周转天数
+  expect: refuse
+  difficulty: single
+  stage: metric
+  gold_tables: []
+  gold_columns: []
+  gold_sql: ""
+  gold_result: []

@@ -6,9 +6,18 @@
 后续过滤节点不再关心信息来自哪个检索分支，只处理合并后的表上下文和指标上下文
 """
 
+import os
+
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
+from app.agent.eval_trace import log_merged
+from app.agent.implicit_columns import (
+    IMPLICIT_ROLES,
+    TIME_TABLE_NAMES,
+    collect_missing,
+    log_added,
+)
 from app.agent.state import (
     ColumnInfoState,
     DataAgentState,
@@ -56,26 +65,49 @@ async def merge_retrieved_info(
         for retrieved_metric_info in retrieved_metric_infos:
             for relevant_column in retrieved_metric_info.relevant_columns:
                 if relevant_column not in retrieved_column_infos_map:
-                    column_info: ColumnInfo = (
-                        await meta_mysql_repository.get_column_info_by_id(
-                            relevant_column
-                        )
+                    # 仓库签名是 ColumnInfo | None：配置里写了不存在的字段、
+                    # 或索引和元数据不同步时会拿到 None。这里跳过并告警，
+                    # 不能把 None 塞进 map，否则后面 table_id / examples 上会 AttributeError。
+                    column_info: (
+                        ColumnInfo | None
+                    ) = await meta_mysql_repository.get_column_info_by_id(
+                        relevant_column
                     )
+                    if column_info is None:
+                        logger.warning(
+                            f"指标 {retrieved_metric_info.name} 依赖的字段 "
+                            f"{relevant_column} 在元数据库中不存在，已跳过"
+                        )
+                        continue
                     retrieved_column_infos_map[relevant_column] = column_info
 
-        # 3. 把字段取值合并回字段 examples
+        # 3. 收集字段取值召回命中的真实值
         # 字段取值召回命中的是 column_id + value，例如 dim_region.region_name.华北。
-        # 把真实 value 放进字段 examples，可以帮助模型写出更接近真实数据的 where 条件。
+        # 这些值单独存进 retrieved_values，不混进 examples：
+        # examples 是构建时抽样的静态样本，retrieved_values 是「用户这次提到的值
+        # 确实存在于这个字段」，两者语义不同，混在一起会让模型分不清哪个更可信。
+        retrieved_values_map: dict[str, list] = {}
         for retrieved_value_info in retrieved_value_infos:
             value = retrieved_value_info.value
             column_id = retrieved_value_info.column_id
             if column_id not in retrieved_column_infos_map:
-                column_info: ColumnInfo = (
-                    await meta_mysql_repository.get_column_info_by_id(column_id)
-                )
+                # 同上：ES 里的 column_id 在元数据库中不存在时跳过，
+                # 不能让 None 进入后续的 .examples 访问。
+                column_info: (
+                    ColumnInfo | None
+                ) = await meta_mysql_repository.get_column_info_by_id(column_id)
+                if column_info is None:
+                    logger.warning(
+                        f"字段取值命中的 column_id={column_id} 在元数据库中不存在，已跳过"
+                    )
+                    continue
                 retrieved_column_infos_map[column_id] = column_info
-            if value not in retrieved_column_infos_map[column_id].examples:
-                retrieved_column_infos_map[column_id].examples.append(value)
+
+            # 去重但保持召回顺序。这里不再原地修改 ColumnInfo.examples，
+            # 那个 list 是从 Qdrant payload 反序列化来的，改它会污染召回结果。
+            values = retrieved_values_map.setdefault(column_id, [])
+            if value not in values:
+                values.append(value)
 
         # 4. 按表组织字段上下文
         # SQL 生成提示词通常按“表 -> 字段列表”的方式描述结构，
@@ -101,20 +133,67 @@ async def merge_retrieved_info(
                 if key_column.id not in column_ids:
                     table_to_columns_map[table_id].append(key_column)
 
+        # 5.5 确定性补齐 measure 和时间列（第 26 项档 1）
+        # 召回单向推进，漏掉的字段后面没人回头发现。这两类字段数量可控、
+        # 漏掉的代价远大于多带的代价，所以不判定「这次是否需要」，直接补齐。
+        # 补的是候选池输入，仍然要经过 filter_table，模型仍可剔除。
+        #
+        # DISABLE_IMPLICIT_COLUMNS=1 用于 A/B 对比，线上不带这个变量。
+        if os.getenv("DISABLE_IMPLICIT_COLUMNS") == "1":
+            implicit_columns = []
+        else:
+            # role=measure 按角色查
+            implicit_columns = await meta_mysql_repository.get_columns_by_roles(
+                table_ids=list(table_to_columns_map.keys()),
+                roles=IMPLICIT_ROLES,
+            )
+            # 时间维表按表名识别：dim_date 整表都是时间语义，
+            # 其中 year/month/quarter/day 的 role 是 dimension，不在 measure 里，
+            # 且这些列 sync=false，向量召回和 ES 取值都很难命中
+            time_table_ids = [
+                table_id
+                for table_id in table_to_columns_map
+                if table_id in TIME_TABLE_NAMES
+            ]
+            if time_table_ids:
+                time_columns = await meta_mysql_repository.get_columns_by_roles(
+                    table_ids=time_table_ids,
+                    roles=("dimension",),
+                )
+                implicit_columns.extend(time_columns)
+
+        added_columns = collect_missing(table_to_columns_map, implicit_columns)
+        for column_info in added_columns:
+            table_to_columns_map.setdefault(column_info.table_id, []).append(
+                column_info
+            )
+        log_added(added_columns)
+
         # 6. 生成表结构上下文
         # 数据库实体里可能包含入库和索引用字段，传给模型前只保留必要信息，
         # 让后续过滤和 SQL 生成节点面对的是更稳定的 TableInfoState 结构。
         table_infos: list[TableInfoState] = []
         for table_id, column_infos in table_to_columns_map.items():
-            table_info: TableInfo = await meta_mysql_repository.get_table_info_by_id(
-                table_id
-            )
+            # 仓库签名同样是 TableInfo | None。表已经从元数据库删掉但字段还残留时，
+            # 这里拿到 None，下面 table_info.name 就会炸。跳过并告警，
+            # 让其它表的上下文继续走，不因为一张脏表丢掉整次召回。
+            table_info: (
+                TableInfo | None
+            ) = await meta_mysql_repository.get_table_info_by_id(table_id)
+            if table_info is None:
+                logger.warning(f"表 {table_id} 在元数据库中不存在，其字段上下文已跳过")
+                continue
             columns = [
                 ColumnInfoState(
+                    # id 是「表名.字段名」，指标依赖字段和 filter 对账都以它为唯一键
+                    id=column_info.id,
                     name=column_info.name,
                     type=column_info.type,
                     role=column_info.role,
-                    examples=column_info.examples,
+                    # 静态示例来自构建时的抽样，复制一份避免下游修改污染召回结果
+                    examples=list(column_info.examples or []),
+                    # 动态取值只在这条字段被 ES 命中时才有，没有就是空列表
+                    retrieved_values=list(retrieved_values_map.get(column_info.id, [])),
                     description=column_info.description,
                     alias=column_info.alias,
                 )
@@ -130,12 +209,16 @@ async def merge_retrieved_info(
 
         # 7. 生成指标上下文
         # 指标上下文保留名称 描述 别名和依赖字段，足够让模型理解业务口径。
+        # 结构化口径（type / expr / filters）一并带过去，供生成前判定能否走模板。
         metric_infos: list[MetricInfoState] = [
             MetricInfoState(
                 name=retrieved_metric_info.name,
                 description=retrieved_metric_info.description,
                 relevant_columns=retrieved_metric_info.relevant_columns,
                 alias=retrieved_metric_info.alias,
+                type=retrieved_metric_info.type,
+                expr=retrieved_metric_info.expr,
+                filters=retrieved_metric_info.filters,
             )
             for retrieved_metric_info in retrieved_metric_infos
         ]
@@ -147,9 +230,24 @@ async def merge_retrieved_info(
             f"合并后的指标信息：{[metric_info['name'] for metric_info in metric_infos]}"
         )
 
+        # 召回率的口径定在这个位置：主外键已补齐、filter 还没裁剪。
+        # 用 recall_column 的原始输出算会漏 join 键，用 filter 之后的结果算
+        # 衡量的是模型判断能力而不是召回能力。
+        log_merged(
+            columns=(
+                column_info["id"]
+                for table_info in table_infos
+                for column_info in table_info["columns"]
+            ),
+            tables=(table_info["name"] for table_info in table_infos),
+        )
+
         writer({"type": "progress", "step": step, "status": "success"})
         return {
             "table_infos": table_infos,
+            # 过滤前的完整候选池。table_infos 会被 filter_table 原地裁剪成新列表，
+            # 这里再存一份完整副本留给对账节点找回被误剔的指标依赖字段。
+            "candidate_table_infos": table_infos,
             "metric_infos": metric_infos,
         }
     except Exception as e:

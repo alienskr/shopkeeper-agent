@@ -18,3 +18,8 @@ class MetricInfo:
     # 指标依赖的底层字段列表，例如 GMV 依赖 fact_order.order_amount
     relevant_columns: list[str]
     alias: list[str]
+    # 结构化口径。三者齐备时由程序拼 SQL，不经过模型；
+    # 缺任意一个就回退到自然语言路径，由模型理解 description。
+    type: str | None = None
+    expr: str | None = None
+    filters: list[str] | None = None

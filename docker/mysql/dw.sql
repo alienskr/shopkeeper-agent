@@ -2,6 +2,13 @@ SET NAMES utf8mb4;
 
 CREATE DATABASE IF NOT EXISTS dw DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
 GRANT ALL PRIVILEGES ON dw.* TO 'didilili'@'%';
+
+-- 应用侧只读账号。问数链路的 run_sql 最终用这个账号执行 SQL，
+-- 写操作在数据库服务端被拒绝，不依赖提示词或代码里的正则白名单。
+-- 已存在数据卷不会重跑本脚本，需要对现网库单独执行下面两句。
+CREATE USER IF NOT EXISTS 'dw_reader'@'%' IDENTIFIED BY 'dili123';
+GRANT SELECT ON dw.* TO 'dw_reader'@'%';
+
 USE dw;
 
 

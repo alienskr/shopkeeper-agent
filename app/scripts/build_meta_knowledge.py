@@ -25,7 +25,12 @@ from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantReposit
 from app.services.meta_knowledge_service import MetaKnowledgeService
 
 
-async def build(config_path: Path):
+async def build(
+    config_path: Path,
+    force: bool = False,
+    prune: bool = False,
+    rebuild: bool = False,
+):
     """初始化依赖并执行一次元数据知识构建"""
 
     # 初始化元数据MySQL客户端
@@ -63,7 +68,9 @@ async def build(config_path: Path):
         )
 
         # 真正进入服务层的构建逻辑
-        await meta_knowledge_service.build(config_path)
+        await meta_knowledge_service.build(
+            config_path, force=force, prune=prune, rebuild=rebuild
+        )
 
     # 结束后关闭客户端连接
     await meta_mysql_client_manager.close()
@@ -76,7 +83,34 @@ if __name__ == "__main__":
     # 解析命令行参数，由外部决定本次构建使用哪份配置文件
     parser = argparse.ArgumentParser()
     parser.add_argument("-c", "--conf", required=True)
+    # 配置哈希未变时默认跳过构建，--force 强制重建
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="忽略配置哈希，强制重新构建",
+    )
+    # 默认只在本次声明的表 / 指标范围内清理，--prune 才做全量对账
+    parser.add_argument(
+        "--prune",
+        action="store_true",
+        help="删除库里存在但本次配置未声明的表和指标",
+    )
+    # 删掉 Qdrant 集合和 ES 索引再重建。换 Embedding 模型时集合名会变，
+    # 走的是新建集合、旧集合保留的路径，不需要 --rebuild。
+    # 这个参数用于同名集合整批重算的场景：改了分词策略、怀疑存量数据有问题
+    parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="删除现有集合和索引后重建，会清空全部向量和取值数据",
+    )
     args = parser.parse_args()
 
     # 将字符串路径转成 Path，再启动异步 build
-    asyncio.run(build(Path(args.conf)))
+    asyncio.run(
+        build(
+            Path(args.conf),
+            force=args.force,
+            prune=args.prune,
+            rebuild=args.rebuild,
+        )
+    )

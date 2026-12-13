@@ -169,8 +169,13 @@ metrics:
     relevant_columns:
       - fact_order.order_amount
     alias: [成交总额, 订单总额]
+    # 结构化口径：聚合表达式由程序生成，模型不用再理解「总和」是什么
+    type: sum
+    expr: fact_order.order_amount
   - name: AOV
     description: 全称Average Order Value，表示所有订单的成交金额平均值。
     relevant_columns:
-      - fact_order.order_quantity
+      - fact_order.order_amount
     alias: [平均单价, 平均订单金额]
+    type: avg
+    expr: fact_order.order_amount

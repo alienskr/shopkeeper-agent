@@ -8,10 +8,12 @@ Context 用来保存一次图执行过程中不参与状态合并的外部依赖
 这样节点可以通过 runtime.context 复用外部工具，而不需要把连接类对象塞进 State
 """
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from langchain_huggingface import HuggingFaceEndpointEmbeddings
 
+from app.conf.app_config import RecallConfig
+from app.core.deadline import Deadline
 from app.repositories.es.value_es_repository import ValueESRepository
 from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
@@ -34,3 +36,10 @@ class DataAgentContext(TypedDict):
     meta_mysql_repository: MetaMySQLRepository
     # 数仓仓储，负责在额外上下文补全时读取数据库方言 版本等执行环境信息
     dw_mysql_repository: DWMySQLRepository
+    # 可选：覆盖配置里的召回检索参数。
+    # 线上运行不传，节点读 app_config.recall；
+    # 第 46 项扫阈值时传进来，一条命令能跑多组参数，不用改配置文件。
+    recall_config: NotRequired[RecallConfig]
+    # 可选：本次请求的时间预算。QueryService 每次请求创建，
+    # 节点在发起外部调用前检查剩余时间；不传时节点用无预算版本
+    deadline: NotRequired[Deadline]

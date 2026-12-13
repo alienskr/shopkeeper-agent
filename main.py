@@ -19,6 +19,7 @@ app = FastAPI(lifespan=lifespan)
 
 # 把查询路由注册进应用；没有挂载时，/docs 和真实 HTTP 请求都访问不到该接口
 app.include_router(query_router)
+# app.include_router(query_router_test)
 
 
 @app.middleware("http")

@@ -31,7 +31,13 @@ class ESClientManager:
         初始化异步 Elasticsearch 客户端
         hosts 之所以是列表，是为了兼容 ES 常见的集群连接方式
         """
-        self.client = AsyncElasticsearch(hosts=[self._get_url()])
+        # 超时和重试次数从配置读：默认 10 秒 × 3 次对请求级预算太长。
+        # ES 客户端自身也有重试，这里显式压到秒级
+        self.client = AsyncElasticsearch(
+            hosts=[self._get_url()],
+            request_timeout=self.es_config.request_timeout,
+            max_retries=self.es_config.max_retries,
+        )
 
     async def close(self):
         """关闭客户端连接"""

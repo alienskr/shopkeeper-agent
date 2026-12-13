@@ -6,13 +6,19 @@
 本章的主线是：关键词扩展 -> Embedding -> Qdrant 相似度检索 -> ColumnInfo 去重
 """
 
+import time
+
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
-from app.agent.llm import llm
+from app.agent.eval_trace import log_recall, log_stage
+from app.agent.llm import llm_diverse
+from app.agent.recall_fallback import degraded_result
 from app.agent.state import DataAgentState
+from app.conf.app_config import app_config
+from app.core.deadline import deadline_from
 from app.core.log import logger
 from app.entities.column_info import ColumnInfo
 from app.prompt.prompt_loader import load_prompt
@@ -24,8 +30,11 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
     writer = runtime.stream_writer
     step = "召回字段信息"
     writer({"type": "progress", "step": step, "status": "running"})
+    started = time.perf_counter()
+    deadline = deadline_from(runtime.context)
 
     try:
+        deadline.begin_stage("recall")
         # state 保存图内业务中间结果：原始问题和上游抽取出的关键词
         keywords = state["keywords"]
         query = state["query"]
@@ -41,21 +50,43 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
         # 提示词要求模型只输出 JSON 数组，解析后 result 就是 list[str]
         output_parser = JsonOutputParser()
         # LCEL 管道：填充提示词 -> 调用模型 -> 解析 JSON
-        chain = prompt | llm | output_parser
+        # 关键词扩展需要多样性，用 high-temperature 的实例；
+        # SQL 生成和过滤仍然用 T=0 的 llm
+        chain = prompt | llm_diverse | output_parser
 
-        result = await chain.ainvoke({"query": query})
+        # 剩余时间不够一次扩展开销时就不发起；外层总预算也会兜底
+        if deadline.expired():
+            logger.warning("召回阶段预算耗尽，跳过字段关键词扩展")
+            result = []
+        else:
+            result = await chain.ainvoke({"query": query})
 
         # 原始关键词和 LLM 扩展词一起参与召回；set 去重，避免重复请求同一关键词
         keywords = set(keywords + result)
 
+        # 检索参数从配置读，不写死在仓储默认值里。
+        # 节点是「选多少」的决策方：它知道这次召回是字段、指标还是取值，
+        # 三者的分数含义和库规模都不同。
+        # context 里带 recall_config 时优先用它 —— 第 46 项扫阈值走这条路。
+        recall_config = runtime.context.get("recall_config") or app_config.recall
+        column_recall_config = recall_config.column
+
         # 用字段 id 做唯一键，因为多个关键词、同一字段的多个向量点都可能命中同一个字段
         column_info_map: dict[str, ColumnInfo] = {}
         for keyword in keywords:
+            # 阶段预算不够一次 embedding + 检索时提前收尾，已召回的结果保留
+            if deadline.remaining() <= 0.2:
+                logger.warning("召回阶段预算不足，提前结束字段召回")
+                break
             # 查询词必须先转成向量，才能和第 9 章写入 Qdrant 的字段向量做相似度检索
             embedding = await embedding_client.aembed_query(keyword)
-            current_column_infos: list[
-                ColumnInfo
-            ] = await column_qdrant_repository.search(embedding)
+            current_column_infos: list[ColumnInfo] = (
+                await column_qdrant_repository.search(
+                    embedding,
+                    score_threshold=column_recall_config.score_threshold,
+                    limit=column_recall_config.limit,
+                )
+            )
             for column_info in current_column_infos:
                 if column_info.id not in column_info_map:
                     column_info_map[column_info.id] = column_info
@@ -63,9 +94,16 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
         # 写回 state 的是去重后的 ColumnInfo 列表，不暴露 Qdrant 原始 point 结构
         retrieved_column_infos: list[ColumnInfo] = list(column_info_map.values())
 
+        # 这是字段召回率的分母来源。记在写回 State 之前：
+        # 后面的 merge 会补主外键、filter 会裁剪，那些都不属于「召回」这一步。
+        log_recall("column", (column_info.id for column_info in retrieved_column_infos))
+
         writer({"type": "progress", "step": step, "status": "success"})
         return {"retrieved_column_infos": retrieved_column_infos}
     except Exception as e:
-        logger.error(f"{step} failed: {e}")
+        # 召回失败不中断链路：其它两路的结果仍然有价值。
+        # 但降级必须可见，否则用户会在不知情的情况下拿到残缺上下文生成的结果。
         writer({"type": "progress", "step": step, "status": "error"})
-        raise
+        return degraded_result(step, e, "retrieved_column_infos")
+    finally:
+        log_stage("recall_column", time.perf_counter() - started)

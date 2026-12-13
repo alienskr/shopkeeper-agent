@@ -23,6 +23,9 @@ class MetricInfoMapper:
             description=model.description,
             relevant_columns=model.relevant_columns,
             alias=model.alias,
+            type=model.type,
+            expr=model.expr,
+            filters=model.filters,
         )
 
     @staticmethod

@@ -23,6 +23,7 @@ from app.agent.nodes.merge_retrieved_info import merge_retrieved_info
 from app.agent.nodes.recall_column import recall_column
 from app.agent.nodes.recall_metric import recall_metric
 from app.agent.nodes.recall_value import recall_value
+from app.agent.nodes.reconcile_metric_columns import reconcile_metric_columns_node
 from app.agent.nodes.run_sql import run_sql
 from app.agent.nodes.validate_sql import validate_sql
 from app.agent.state import DataAgentState
@@ -51,6 +52,7 @@ graph_builder.add_node("merge_retrieved_info", merge_retrieved_info)
 graph_builder.add_node("filter_metric", filter_metric)
 graph_builder.add_node("filter_table", filter_table)
 graph_builder.add_node("add_extra_context", add_extra_context)
+graph_builder.add_node("reconcile_metric_columns", reconcile_metric_columns_node)
 graph_builder.add_node("generate_sql", generate_sql)
 graph_builder.add_node("validate_sql", validate_sql)
 graph_builder.add_node("correct_sql", correct_sql)
@@ -76,16 +78,30 @@ graph_builder.add_edge("merge_retrieved_info", "filter_metric")
 # 表和指标都过滤完成后，统一补充生成 SQL 所需的上下文
 graph_builder.add_edge("filter_table", "add_extra_context")
 graph_builder.add_edge("filter_metric", "add_extra_context")
-graph_builder.add_edge("add_extra_context", "generate_sql")
+
+# 两个 filter 并行执行、互相看不见对方结果。filter_table 可能剔掉某个指标依赖的字段，
+# 而 filter_metric 同时保留了这个指标。生成 SQL 之前做一次对账，把缺失的字段补回来。
+# 这是第 42 项「relevant_columns 从可见升级为必需」的硬保证。
+graph_builder.add_edge("add_extra_context", "reconcile_metric_columns")
+graph_builder.add_edge("reconcile_metric_columns", "generate_sql")
 graph_builder.add_edge("generate_sql", "validate_sql")
 
-# SQL 校验通过就直接执行，校验失败则先进入修正节点
+# validate_sql 出口的三条去向：
+#   error 为空        -> run_sql，校验通过直接执行
+#   有 failure_message -> run_sql，重试预算用完，run_sql 会跳过执行并透出失败结论
+#   其余失败           -> correct_sql，交给模型修正
+# 修正后的 SQL 必须重新过 EXPLAIN，否则修正本身错了会一直拖到执行阶段才炸。
 graph_builder.add_conditional_edges(
     source="validate_sql",
-    path=lambda state: "run_sql" if state["error"] is None else "correct_sql",
+    path=lambda state: (
+        "run_sql"
+        if state["error"] is None or state.get("failure_message")
+        else "correct_sql"
+    ),
     path_map={"run_sql": "run_sql", "correct_sql": "correct_sql"},
 )
-graph_builder.add_edge("correct_sql", "run_sql")
+# correct_sql 的产物一律回到校验，是否继续修正由 validate_sql 下一次判定
+graph_builder.add_edge("correct_sql", "validate_sql")
 graph_builder.add_edge("run_sql", END)
 
 # 编译后的 graph 是对外使用的 Agent 执行入口
@@ -123,7 +139,13 @@ if __name__ == "__main__":
             value_es_repository = ValueESRepository(es_client_manager.client)
 
             # 当前只需要传入原始问题，后续节点会逐步写回召回、过滤和额外上下文结果
-            state = DataAgentState(query="统计华北地区的销售总额")
+            state = DataAgentState(
+                retry_count=0,
+                failure_message="",
+                degraded=False,
+                degraded_reasons=[],
+                query="统计华北地区的销售总额",
+            )
             context = DataAgentContext(
                 column_qdrant_repository=column_qdrant_repository,
                 embedding_client=embedding_client_manager.client,

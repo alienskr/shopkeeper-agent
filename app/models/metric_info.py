@@ -26,3 +26,14 @@ class MetricInfoMySQL(Base):
         JSON, comment="关联字段"
     )
     alias: Mapped[dict | list | None] = mapped_column(JSON, comment="指标别名")
+
+    # ---- 结构化口径（可选）----
+    # 三者齐备时由程序按模板拼 SQL；为 NULL 的指标仍走自然语言路径。
+    # 不需要额外的派生索引，因为查询只按 id 取整条记录。
+    type: Mapped[str | None] = mapped_column(
+        String(32), comment="聚合方式(sum/avg/count/count_distinct)"
+    )
+    expr: Mapped[str | None] = mapped_column(String(128), comment="聚合表达式")
+    filters: Mapped[dict | list | None] = mapped_column(
+        JSON, comment="固定过滤条件"
+    )

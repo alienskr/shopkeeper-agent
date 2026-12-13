@@ -5,14 +5,20 @@
 过滤后的指标会进入 SQL 生成上下文，帮助模型遵循正确的业务口径
 """
 
+import copy
+import time
+
 import yaml
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
+from app.agent.eval_trace import log_stage
 from app.agent.llm import llm
+from app.agent.name_matcher import normalize_json_list, normalize_name, unmatched_names
 from app.agent.state import DataAgentState, MetricInfoState
+from app.core.deadline import deadline_from
 from app.core.log import logger
 from app.prompt.prompt_loader import load_prompt
 
@@ -23,8 +29,11 @@ async def filter_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
     writer = runtime.stream_writer
     step = "过滤指标信息"
     writer({"type": "progress", "step": step, "status": "running"})
+    started = time.perf_counter()
+    deadline = deadline_from(runtime.context)
 
     try:
+        deadline.begin_stage("filter")
         query = state["query"]
         metric_infos: list[MetricInfoState] = state["metric_infos"]
 
@@ -38,6 +47,8 @@ async def filter_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
         # LCEL 管道：填充提示词 -> 调用模型 -> 解析 JSON
         chain = prompt | llm | output_parser
 
+        # 剩余预算不够一次过滤调用时不再发起
+        deadline.check(0.5, "filter")
         result = await chain.ainvoke(
             {
                 "query": query,
@@ -46,11 +57,25 @@ async def filter_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
                 ),
             }
         )
-        # 用模型返回的指标名称过滤原始结构，保留描述 依赖字段 别名等完整上下文
+        # 模型输出的大小写、空格等偏差在比对前统一归一化
+        selected = set(normalize_json_list(result))
+
+        # 用模型返回的指标名称过滤原始结构，保留描述 依赖字段 别名等完整上下文。
+        # 每个指标都复制一份：返回的元素如果还是 state 里的原 dict，
+        # 下游任何修改都会反向污染 State。
         filtered_metric_infos = [
-            metric_info for metric_info in metric_infos if metric_info["name"] in result
+            copy.deepcopy(metric_info)
+            for metric_info in metric_infos
+            if normalize_name(metric_info["name"]) in selected
         ]
 
+        matched = {normalize_name(metric_info["name"]) for metric_info in filtered_metric_infos}
+        missing = unmatched_names(selected, matched)
+        if missing:
+            logger.warning(f"模型输出的指标名未能匹配：{sorted(missing)}")
+
+        # 注意：返回空数组是合法结果，表示这个问题不需要任何指标，
+        # 不能像 filter_table 那样当成错误处理。
         logger.info(
             f"过滤后的指标信息：{[filtered_metric_info['name'] for filtered_metric_info in filtered_metric_infos]}"
         )
@@ -62,3 +87,5 @@ async def filter_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
         logger.error(f"{step} failed: {e}")
         writer({"type": "progress", "step": step, "status": "error"})
         raise
+    finally:
+        log_stage("filter_metric", time.perf_counter() - started)

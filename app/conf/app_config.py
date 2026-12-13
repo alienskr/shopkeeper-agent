@@ -53,11 +53,17 @@ class DBConfig:
 
 @dataclass
 class QdrantConfig:
-    """Qdrant 连接与向量维度配置"""
+    """Qdrant 连接配置
+
+    向量维度不在这里：它是 Embedding 模型输出的属性，由
+    model_identity.probe_dimension 在构建和启动时探测。
+    """
 
     host: str
     port: int
-    embedding_size: int
+    # 单次请求超时。重试预算按「超时 × 尝试次数 + 退避」倒推，
+    # 三路召回并行，总延迟取最大值，必须控制在几秒内
+    timeout: float
 
 
 @dataclass
@@ -71,26 +77,88 @@ class EmbeddingConfig:
 
 @dataclass
 class ESConfig:
-    """Elasticsearch 配置"""
+    """Elasticsearch 配置
+
+    request_timeout 和 max_retries 一起决定一次检索的最坏耗时。
+    默认 10 秒 × 3 次重试对请求级预算来说太长，必须压到秒级。
+    """
 
     host: str
     port: int
     index_name: str
+    request_timeout: float
+    max_retries: int
 
 
 @dataclass
 class LLMConfig:
-    """大模型调用配置"""
+    """大模型调用配置
+
+    采样参数分两档：SQL 生成、过滤这类节点要稳定，用 temperature；
+    关键词扩展要多样性，用 diverse_temperature。
+    max_retries 限制 SDK 内部重试次数，避免和请求级预算冲突。
+    """
 
     model_name: str
     api_key: str
     base_url: str
+    temperature: float
+    diverse_temperature: float
+    max_retries: int
+
+
+@dataclass
+class RequestBudgetConfig:
+    """一次请求的时间预算，单位秒
+
+    阶段预算之和不超过 total：召回 10 + 过滤 8 + SQL 12 = 30。
+    数值来自对阶段耗时的观测，改了模型或检索参数后要重新看日志。
+    """
+
+    total: float
+    recall: float
+    filter: float
+    sql: float
+
+    def stage_budgets(self) -> dict[str, float]:
+        return {"recall": self.recall, "filter": self.filter, "sql": self.sql}
+
+
+@dataclass
+class RecallChannelConfig:
+    """单路召回的检索参数
+
+    score_threshold 和 limit 原来写死在仓储方法签名默认值里。
+    放在那里有三个问题：
+    - 选多少是调用方的决定，仓储只负责「拿这个向量和这个阈值去查」
+    - 三路召回共用同一个 0.6，但 Qdrant 的余弦相似度和 ES 的 BM25
+      不是一个量纲，同样数值的严格程度完全不同
+    - 想扫阈值做参数选择时，必须改代码，不能改配置
+
+    三路参数必须独立：指标库只有个位数，limit=20 对它是「全返回」，
+    阈值调到多少都等价；字段库几十个，同样参数严格程度差很远。
+    """
+
+    score_threshold: float
+    limit: int
+
+
+@dataclass
+class RecallConfig:
+    """三路召回各自的检索参数"""
+
+    column: RecallChannelConfig
+    metric: RecallChannelConfig
+    value: RecallChannelConfig
 
 
 @dataclass
 class AppConfig:
     """项目级总配置入口"""
 
+    # 业务时区。日期上下文按这个时区计算「今天」，
+    # 不能依赖服务器时区：服务器常跑 UTC，业务在 Asia/Shanghai 时日期会错一天
+    timezone: str
     logging: LoggingConfig
     db_meta: DBConfig
     db_dw: DBConfig
@@ -98,6 +166,8 @@ class AppConfig:
     embedding: EmbeddingConfig
     es: ESConfig
     llm: LLMConfig
+    recall: RecallConfig
+    request_budget: RequestBudgetConfig
 
 
 # 从当前文件位置回到项目根目录，再定位到 conf/app_config.yaml
