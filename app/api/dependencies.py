@@ -19,6 +19,7 @@ from app.clients.mysql_client_manager import (
     meta_mysql_client_manager,
 )
 from app.clients.qdrant_client_manager import qdrant_client_manager
+from app.conf.app_config import app_config
 from app.repositories.es.value_es_repository import ValueESRepository
 from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
@@ -79,7 +80,9 @@ async def get_metric_qdrant_repository() -> MetricQdrantRepository:
 async def get_value_es_repository() -> ValueESRepository:
     """创建字段取值全文检索仓储"""
 
-    return ValueESRepository(es_client_manager.client)
+    return ValueESRepository(
+        es_client_manager.client, index_name=app_config.es.index_name
+    )
 
 
 async def get_query_service(

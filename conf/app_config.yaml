@@ -38,11 +38,17 @@ embedding:
   host: localhost
   port: 8081
   model: BAAI/bge-large-zh-v1.5
+  # 等待 TEI 就绪的上限。和 docker-compose 的 healthcheck start_period
+  # 共用 EMBEDDING_STARTUP_TIMEOUT 环境变量，默认 90 秒。
+  # bge-large-zh 在 CPU 冷启动加上首次拉镜像，30 秒不够
+  startup_timeout: ${oc.env:EMBEDDING_STARTUP_TIMEOUT,90}
 
 es:
   host: localhost
   port: 9200
-  index_name: data_agent
+  # 取值全文索引名。必须和已构建的数据一致：改成一个新名字，
+  # 构建会新建空索引、召回变空，且不会报错
+  index_name: value_index
   # 单次请求 2 秒、最多重试 1 次：最坏约 4 秒，落在召回阶段预算内
   request_timeout: 2
   max_retries: 1

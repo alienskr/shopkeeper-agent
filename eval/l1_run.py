@@ -36,6 +36,7 @@ from app.clients.embedding_client_manager import embedding_client_manager
 from app.clients.es_client_manager import es_client_manager
 from app.clients.mysql_client_manager import dw_mysql_client_manager
 from app.clients.qdrant_client_manager import qdrant_client_manager
+from app.conf.app_config import app_config
 from app.repositories.es.value_es_repository import ValueESRepository
 from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
@@ -181,7 +182,9 @@ async def collect_records(
 
     column_repository = ColumnQdrantRepository(qdrant_client_manager.client)
     metric_repository = MetricQdrantRepository(qdrant_client_manager.client)
-    value_repository = ValueESRepository(es_client_manager.client)
+    value_repository = ValueESRepository(
+        es_client_manager.client, index_name=app_config.es.index_name
+    )
 
     records: list[dict] = []
     try:

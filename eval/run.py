@@ -39,6 +39,7 @@ from app.clients.mysql_client_manager import (
     meta_mysql_client_manager,
 )
 from app.clients.qdrant_client_manager import qdrant_client_manager
+from app.conf.app_config import app_config
 from app.repositories.es.value_es_repository import ValueESRepository
 from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
@@ -106,7 +107,9 @@ async def _run_once(question: dict) -> dict:
             metric_qdrant_repository=MetricQdrantRepository(
                 qdrant_client_manager.client
             ),
-            value_es_repository=ValueESRepository(es_client_manager.client),
+            value_es_repository=ValueESRepository(
+                es_client_manager.client, index_name=app_config.es.index_name
+            ),
             meta_mysql_repository=MetaMySQLRepository(meta_session),
             dw_mysql_repository=DWMySQLRepository(dw_session),
         )

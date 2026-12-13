@@ -17,6 +17,7 @@ from app.clients.mysql_client_manager import (
     meta_mysql_client_manager,
 )
 from app.clients.qdrant_client_manager import qdrant_client_manager
+from app.conf.app_config import app_config
 from app.repositories.es.value_es_repository import ValueESRepository
 from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
@@ -54,7 +55,9 @@ async def build(
         # 字段和指标分别写入不同的 Qdrant collection，后续可以独立召回
         column_qdrant_repository = ColumnQdrantRepository(qdrant_client_manager.client)
         embedding_client = embedding_client_manager.client
-        value_es_repository = ValueESRepository(es_client_manager.client)
+        value_es_repository = ValueESRepository(
+            es_client_manager.client, index_name=app_config.es.index_name
+        )
         metric_qdrant_repository = MetricQdrantRepository(qdrant_client_manager.client)
 
         # 创建 service 对象，并把 repository 注入进去

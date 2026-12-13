@@ -10,6 +10,7 @@ Qdrant / ES / MySQL 的客户端构造都是惰性的，只 new 对象不建立�
 表现为召回降级或 SQL 报错，根因要翻日志。
 """
 
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -22,6 +23,7 @@ from app.clients.mysql_client_manager import (
     meta_mysql_client_manager,
 )
 from app.clients.qdrant_client_manager import qdrant_client_manager
+from app.core.context import request_id_ctx_var
 from app.core.log import logger
 from app.core.model_identity import current_model_slug, probe_dimension
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
@@ -119,6 +121,10 @@ async def _verify_knowledge_base():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """管理应用启动和关闭两个阶段的外部资源"""
+
+    # 启动阶段不属于任何请求，用进程标识代替默认的 system：
+    # 多 worker 或多次重启后，能从日志里分清是哪个进程的启动记录
+    request_id_ctx_var.set(f"boot-{os.getpid()}")
 
     # 启动阶段：先建立各类外部服务客户端，后续依赖函数会从 manager 中取已初始化对象
     qdrant_client_manager.init()

@@ -37,7 +37,6 @@ def _is_unhealthy(exc: Exception) -> bool:
 class ValueESRepository:
     """负责字段取值全文索引的创建 写入和基础检索"""
 
-    index_name = "value_index"
     # value 字段使用 IK 分词，这样地区 会员等级 品类等中文值才能按全文方式检索。
     # 不单独声明 search_analyzer 时 ES 会沿用 analyzer，写入和查询两侧都是 ik_max_word。
     # 第 13 项如果要把查询侧改成 ik_smart，必须在这里显式加上 search_analyzer，
@@ -54,8 +53,11 @@ class ValueESRepository:
         },
     }
 
-    def __init__(self, client: AsyncElasticsearch):
+    def __init__(self, client: AsyncElasticsearch, index_name: str):
         self.client = client
+        # 索引名由调用方从 app_config.es.index_name 传入，不在代码里硬编码。
+        # 保留构造参数而不是在仓储里读全局配置：评测和测试可以注入别的索引名
+        self.index_name = index_name
 
     async def ensure_index(self, mode: EnsureMode = "check"):
         """确保字段取值索引存在，并校验它和代码声明一致

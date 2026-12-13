@@ -90,9 +90,8 @@ class RetryingEndpointEmbeddings(HuggingFaceEndpointEmbeddings):
 class EmbeddingClientManager:
     """管理 Embedding 服务客户端的初始化与复用"""
 
-    # 初始化时最多等待服务就绪的秒数，覆盖 1.3GB 模型在 CPU 上的 warmup 时间
-    startup_timeout: ClassVar[float] = 90.0
-    # 就绪探测的间隔秒数
+    # 就绪探测的间隔秒数。等待上限从 config.startup_timeout 读，
+    # 和 docker-compose 的 healthcheck start_period 共用同一个环境变量
     probe_interval: ClassVar[float] = 2.0
 
     def __init__(self, config: EmbeddingConfig):
@@ -106,9 +105,14 @@ class EmbeddingClientManager:
         return f"http://{self.config.host}:{self.config.port}"
 
     def _wait_until_ready(self):
-        """等待 TEI 服务真正能返回向量，避免在 warmup 期间调用被拒"""
+        """等待 TEI 服务真正能返回向量，避免在 warmup 期间调用被拒
+
+        等待上限来自配置的 startup_timeout，和 docker-compose 的
+        healthcheck start_period 共用 EMBEDDING_STARTUP_TIMEOUT，
+        两边不会出现「应用已经放弃、容器还认为自己没起来」的分歧。
+        """
         url = f"{self._get_url()}/embed"
-        deadline = time.monotonic() + self.startup_timeout
+        deadline = time.monotonic() + self.config.startup_timeout
         attempt = 0
 
         while True:
@@ -124,7 +128,7 @@ class EmbeddingClientManager:
 
             if time.monotonic() >= deadline:
                 raise RuntimeError(
-                    f"Embedding 服务 {self.startup_timeout:.0f}s 内未就绪，"
+                    f"Embedding 服务 {self.config.startup_timeout:.0f}s 内未就绪，"
                     f"最后状态：{status}，地址：{url}"
                 )
             # 每 5 次探测输出一次进度，避免刷屏

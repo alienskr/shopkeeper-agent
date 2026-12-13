@@ -60,6 +60,20 @@ services:
       MAX_BATCH_TOKENS: "16384"
     volumes:
       - ./embedding/bge-large-zh-v1.5:/models/bge-large-zh-v1.5
+    healthcheck:
+      # 发真实 /embed 请求：端口通不等于模型已经加载完。
+      # start_period 和应用侧 startup_timeout 共用 EMBEDDING_STARTUP_TIMEOUT，
+      # 默认 90 秒。容器 warmup 期间应用会等，不会提前放弃
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS --max-time 4 -X POST http://localhost:80/embed
+          -H 'Content-Type: application/json'
+          -d '{"inputs":"ready"}' > /dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 9
+      start_period: ${EMBEDDING_STARTUP_TIMEOUT:-90}s
 
 volumes:
   mysql_data:

@@ -24,9 +24,12 @@ app.include_router(query_router)
 
 @app.middleware("http")
 async def add_request_id(request: Request, call_next):
-    # 请求被处理之前
-    request_id = uuid.uuid4()
-    request_id_ctx_var.set(request_id)
-    response = await call_next(request)
-    # 请求被处理之后
-    return response
+    # token 记录 set 之前的值，请求结束后精确回滚。
+    # 原来只 set 不 reset，依赖「uvicorn 每个请求独立 Task」这个框架实现细节；
+    # 上下文复用时（直接调 ASGI、嵌套 app、测试共用事件循环）会读到上一条的值
+    token = request_id_ctx_var.set(str(uuid.uuid4()))
+    try:
+        response = await call_next(request)
+        return response
+    finally:
+        request_id_ctx_var.reset(token)

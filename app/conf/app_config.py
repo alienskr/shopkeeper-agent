@@ -68,11 +68,17 @@ class QdrantConfig:
 
 @dataclass
 class EmbeddingConfig:
-    """Embedding 服务配置"""
+    """Embedding 服务配置
+
+    startup_timeout 和应用侧等待就绪的上限、docker-compose 的 healthcheck
+    start_period 用同一个环境变量，避免「应用等 30 秒、容器说自己 120 秒才好」
+    这种两边各拍一个数字的情况。
+    """
 
     host: str
     port: int
     model: str
+    startup_timeout: float
 
 
 @dataclass
