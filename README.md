@@ -141,6 +141,8 @@ shopkeeper-agent/
 └── pyproject.toml        # Python 项目依赖与工具配置
 ```
 
+存储层的权威源与派生索引关系见 [docs/storage-contract.md](docs/storage-contract.md)：MySQL 元数据是权威源，Qdrant payload 和 ES `_source` 是实体的序列化投影。
+
 <a id="quick-start"></a>
 
 ## 🚀 快速开始
