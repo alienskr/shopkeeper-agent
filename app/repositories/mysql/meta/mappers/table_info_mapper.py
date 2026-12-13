@@ -5,8 +5,6 @@ TableInfo 映射器
 不需要直接操作 SQLAlchemy 模型
 """
 
-from dataclasses import asdict
-
 from app.entities.table_info import TableInfo
 from app.models.table_info import TableInfoMySQL
 
@@ -26,5 +24,14 @@ class TableInfoMapper:
 
     @staticmethod
     def to_model(table_info: TableInfo) -> TableInfoMySQL:
-        """把业务实体转换成 ORM 模型，交给 SQLAlchemy 托管"""
-        return TableInfoMySQL(**asdict(table_info))
+        """把业务实体转换成 ORM 模型，交给 SQLAlchemy 托管
+
+        逐字段显式映射：字段增删时强制在这里同步，避免 `**asdict`
+        静默写入 NULL 或到构建阶段才抛 TypeError。
+        """
+        return TableInfoMySQL(
+            id=table_info.id,
+            name=table_info.name,
+            role=table_info.role,
+            description=table_info.description,
+        )

@@ -22,10 +22,8 @@ class MetricInfoMySQL(Base):
     description: Mapped[str | None] = mapped_column(Text, comment="指标描述")
     # 指标通常会关联一个或多个底层字段
     # 这里直接以 JSON 数组保存字段标识列表
-    relevant_columns: Mapped[dict | list | None] = mapped_column(
-        JSON, comment="关联字段"
-    )
-    alias: Mapped[dict | list | None] = mapped_column(JSON, comment="指标别名")
+    relevant_columns: Mapped[list | None] = mapped_column(JSON, comment="关联字段")
+    alias: Mapped[list | None] = mapped_column(JSON, comment="指标别名")
 
     # ---- 结构化口径（可选）----
     # 三者齐备时由程序按模板拼 SQL；为 NULL 的指标仍走自然语言路径。
@@ -34,6 +32,4 @@ class MetricInfoMySQL(Base):
         String(32), comment="聚合方式(sum/avg/count/count_distinct)"
     )
     expr: Mapped[str | None] = mapped_column(String(128), comment="聚合表达式")
-    filters: Mapped[dict | list | None] = mapped_column(
-        JSON, comment="固定过滤条件"
-    )
+    filters: Mapped[list | None] = mapped_column(JSON, comment="固定过滤条件")

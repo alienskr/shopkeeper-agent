@@ -27,7 +27,7 @@ class ColumnInfoMySQL(Base):
     )
     # examples 和 alias 都使用 JSON 存储
     # 方便保存列表结构而不是再拆独立子表
-    examples: Mapped[dict | list | None] = mapped_column(JSON, comment="数据示例")
+    examples: Mapped[list | None] = mapped_column(JSON, comment="数据示例")
     description: Mapped[str | None] = mapped_column(Text, comment="列描述")
-    alias: Mapped[dict | list | None] = mapped_column(JSON, comment="列别名")
+    alias: Mapped[list | None] = mapped_column(JSON, comment="列别名")
     table_id: Mapped[str | None] = mapped_column(String(64), comment="所属表编号")

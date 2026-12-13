@@ -5,8 +5,6 @@ ColumnInfo 映射器
 “业务实体 -> Mapper -> ORM 模型”的清晰分层
 """
 
-from dataclasses import asdict
-
 from app.entities.column_info import ColumnInfo
 from app.models.column_info import ColumnInfoMySQL
 
@@ -30,5 +28,20 @@ class ColumnInfoMapper:
 
     @staticmethod
     def to_model(column_info: ColumnInfo) -> ColumnInfoMySQL:
-        """把字段业务实体转换成 ORM 模型用于持久化"""
-        return ColumnInfoMySQL(**asdict(column_info))
+        """把字段业务实体转换成 ORM 模型用于持久化
+
+        逐字段显式映射，不用 `**asdict(实体)`：
+        - 实体或 ORM 任一侧增删字段，这里必须同步修改，改的时候能看见
+        - examples / alias 需要类型转换时，这一层有位置写（`**` 没有）
+        - asdict 会深拷贝，映射结果和原实体各自独立，语义容易误读
+        """
+        return ColumnInfoMySQL(
+            id=column_info.id,
+            name=column_info.name,
+            type=column_info.type,
+            role=column_info.role,
+            examples=column_info.examples,
+            description=column_info.description,
+            alias=column_info.alias,
+            table_id=column_info.table_id,
+        )

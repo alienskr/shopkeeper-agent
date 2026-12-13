@@ -5,8 +5,6 @@ ColumnMetric 映射器
 分层做法，避免上层直接依赖 ORM 细节
 """
 
-from dataclasses import asdict
-
 from app.entities.column_metric import ColumnMetric
 from app.models.column_metric import ColumnMetricMySQL
 
@@ -24,5 +22,12 @@ class ColumnMetricMapper:
 
     @staticmethod
     def to_model(column_metric: ColumnMetric) -> ColumnMetricMySQL:
-        """把关联关系业务实体转换为 ORM 模型"""
-        return ColumnMetricMySQL(**asdict(column_metric))
+        """把关联关系业务实体转换为 ORM 模型
+
+        只有两个字段也保持显式映射：Mapper 是唯一同时知道实体和 ORM
+        结构的地方，两侧字段不一致应该在这里被看见。
+        """
+        return ColumnMetricMySQL(
+            column_id=column_metric.column_id,
+            metric_id=column_metric.metric_id,
+        )
