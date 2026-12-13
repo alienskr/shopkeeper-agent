@@ -14,12 +14,16 @@ class TableInfoMapper:
 
     @staticmethod
     def to_entity(table_info_mysql: TableInfoMySQL) -> TableInfo:
-        """把 ORM 模型还原成业务实体，便于上层业务逻辑继续流转"""
+        """把 ORM 模型还原成业务实体，便于上层业务逻辑继续流转
+
+        ORM 列在 ``meta.sql`` 里已经加了 NOT NULL；这里仍做兜底，
+        兼容约束生效前建出来的旧库和手工写入的脏数据。
+        """
         return TableInfo(
             id=table_info_mysql.id,
-            name=table_info_mysql.name,
-            role=table_info_mysql.role,
-            description=table_info_mysql.description,
+            name=table_info_mysql.name or "",
+            role=table_info_mysql.role or "",
+            description=table_info_mysql.description or "",
         )
 
     @staticmethod

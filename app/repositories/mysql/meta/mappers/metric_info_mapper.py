@@ -14,13 +14,18 @@ class MetricInfoMapper:
 
     @staticmethod
     def to_entity(model: MetricInfoMySQL) -> MetricInfo:
-        """把指标 ORM 模型转换为业务实体"""
+        """把指标 ORM 模型转换为业务实体
+
+        ORM 列在 ``meta.sql`` 里已经加了 NOT NULL；这里仍做兜底，
+        兼容约束生效前建出来的旧库和手工写入的脏数据。
+        结构化口径 type / expr / filters 允许为空，表示走自然语言路径。
+        """
         return MetricInfo(
             id=model.id,
-            name=model.name,
-            description=model.description,
-            relevant_columns=model.relevant_columns,
-            alias=model.alias,
+            name=model.name or "",
+            description=model.description or "",
+            relevant_columns=model.relevant_columns or [],
+            alias=model.alias or [],
             type=model.type,
             expr=model.expr,
             filters=model.filters,

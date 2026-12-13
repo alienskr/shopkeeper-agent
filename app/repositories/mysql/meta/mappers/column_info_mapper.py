@@ -14,16 +14,21 @@ class ColumnInfoMapper:
 
     @staticmethod
     def to_entity(column_info_mysql: ColumnInfoMySQL) -> ColumnInfo:
-        """把 ORM 模型转换回字段业务实体"""
+        """把 ORM 模型转换回字段业务实体
+
+        ORM 列在 ``meta.sql`` 里已经加了 NOT NULL；这里仍做兜底，
+        是为了兼容约束生效前建出来的旧库，以及手工写入的脏数据。
+        否则一个 NULL 会一路进到提示词里，表现为模型上下文缺字段。
+        """
         return ColumnInfo(
             id=column_info_mysql.id,
-            name=column_info_mysql.name,
-            type=column_info_mysql.type,
-            role=column_info_mysql.role,
-            examples=column_info_mysql.examples,
-            description=column_info_mysql.description,
-            alias=column_info_mysql.alias,
-            table_id=column_info_mysql.table_id,
+            name=column_info_mysql.name or "",
+            type=column_info_mysql.type or "",
+            role=column_info_mysql.role or "",
+            examples=column_info_mysql.examples or [],
+            description=column_info_mysql.description or "",
+            alias=column_info_mysql.alias or [],
+            table_id=column_info_mysql.table_id or "",
         )
 
     @staticmethod
