@@ -42,6 +42,9 @@ class ColumnQdrantRepository:
     payload_indexes = {
         "table_id": models.PayloadSchemaType.KEYWORD,
         "id": models.PayloadSchemaType.KEYWORD,
+        # 主外键召回需要按 role 过滤。没有索引也能过滤，但会在 payload 上
+        # 做更多扫描；索引在 ensure_collection 时幂等补齐
+        "role": models.PayloadSchemaType.KEYWORD,
         PAYLOAD_EMBEDDING_MODEL: models.PayloadSchemaType.KEYWORD,
     }
 
@@ -263,17 +266,28 @@ class ColumnQdrantRepository:
             )
 
     async def search(
-        self, embedding: list[float], score_threshold: float, limit: int
+        self,
+        embedding: list[float],
+        score_threshold: float,
+        limit: int,
+        *,
+        query_filter: models.Filter | None = None,
     ) -> list[ColumnInfo]:
         """按向量相似度检索字段元数据，并还原为 ColumnInfo 实体
 
         score_threshold 和 limit 不给默认值：选多少是调用方的决定，
         仓储只负责按给定参数查。参数放在 conf/app_config.yaml 的 recall 段，
         节点传进来，这样扫阈值不用改代码。
+
+        query_filter 按 payload 做前置过滤，例如限定 table_id 或 role。
+        过滤必须交给 Qdrant 在算 top-k 之前完成：如果先取全库 top-k 再在
+        Python 里筛，无关点会占掉 limit 名额，过滤后条数不足且漏掉目标范围
+        里本应召回的字段。传 None 时行为和原来一致。
         """
         result = await self.client.query_points(
             collection_name=self.collection_name,
             query=embedding,
+            query_filter=query_filter,
             limit=limit,
             score_threshold=score_threshold,
         )

@@ -228,17 +228,26 @@ class MetricQdrantRepository:
             )
 
     async def search(
-        self, embedding: list[float], score_threshold: float, limit: int
+        self,
+        embedding: list[float],
+        score_threshold: float,
+        limit: int,
+        *,
+        query_filter: models.Filter | None = None,
     ) -> list[MetricInfo]:
         """按向量相似度检索指标元数据，并还原为 MetricInfo 实体
 
         score_threshold 和 limit 不给默认值，由调用方按 conf 传入。
         指标库规模远小于字段库，同样参数下严格程度不同，必须分开配。
+
+        query_filter 按 payload 前置过滤，后续可用于限定指标 id 或业务域。
+        传 None 时行为和原来一致。
         """
 
         result = await self.client.query_points(
             collection_name=self.collection_name,
             query=embedding,
+            query_filter=query_filter,
             limit=limit,
             score_threshold=score_threshold,
         )
