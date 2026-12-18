@@ -152,10 +152,11 @@ class RecallChannelConfig:
 
 @dataclass
 class RecallConfig:
-    """三路召回各自的检索参数"""
+    """四路召回各自的检索参数"""
 
     column: RecallChannelConfig
     metric: RecallChannelConfig
+    table: RecallChannelConfig
     value: RecallChannelConfig
 
 

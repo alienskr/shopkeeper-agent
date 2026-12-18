@@ -11,6 +11,7 @@ from typing import Annotated, TypedDict, cast
 
 from app.entities.column_info import ColumnInfo
 from app.entities.metric_info import MetricInfo
+from app.entities.table_info import TableInfo
 from app.entities.value_info import ValueInfo
 
 
@@ -97,6 +98,8 @@ class DataAgentState(TypedDict):
 
     query: str  # 用户输入的查询
     keywords: list[str]  # 抽取的关键词
+    # 表级前置路由召回的候选表，字段召回按它的 table_id 范围过滤
+    retrieved_table_infos: list[TableInfo]
     retrieved_column_infos: list[ColumnInfo]  # 检索到的字段信息
     retrieved_metric_infos: list[MetricInfo]  # 检索到的指标信息
     retrieved_value_infos: list[ValueInfo]  # 检索到的取值信息

@@ -19,6 +19,7 @@ from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.repositories.qdrant.table_qdrant_repository import TableQdrantRepository
 
 
 class DataAgentContext(TypedDict):
@@ -30,6 +31,8 @@ class DataAgentContext(TypedDict):
     embedding_client: HuggingFaceEndpointEmbeddings
     # 指标向量仓储，负责根据向量从 Qdrant 检索候选指标
     metric_qdrant_repository: MetricQdrantRepository
+    # 表向量仓储，负责先召回候选表，作为字段召回的范围
+    table_qdrant_repository: TableQdrantRepository
     # 字段取值全文检索仓储，负责从 Elasticsearch 检索真实字段值
     value_es_repository: ValueESRepository
     # 元数据仓储，负责在召回结果合并时补齐字段 表 主外键等结构信息

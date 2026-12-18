@@ -19,6 +19,7 @@ POINT_ID_NAMESPACE = uuid.UUID("3d1f8a2e-5c47-4b90-9e61-2a7f0c8d4b13")
 KIND_NAME = "name"
 KIND_DESC = "desc"
 KIND_ALIAS = "alias"
+KIND_DOMAIN = "domain"
 
 
 def build_point_id(entity_id: str, kind: str, text: str) -> str:

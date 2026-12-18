@@ -3,8 +3,9 @@
 
 使用 LangGraph 把问数智能体的各个节点串成一条可观测的执行链路
 当前链路已经落地关键词抽取和多路召回，字段和指标走 Qdrant 向量检索，字段取值走 ES 全文检索
-整体流程先抽取用户问题关键词，再并行召回字段 字段取值和指标信息，
-随后合并召回结果 过滤候选表和指标 补充额外上下文，最后生成 校验 修正并执行 SQL
+整体流程先抽取用户问题关键词，再召回候选表 字段取值和指标信息，
+在候选表范围内召回字段，随后合并召回结果 过滤候选表和指标 补充额外上下文，
+最后生成 校验 修正并执行 SQL
 """
 
 import asyncio
@@ -22,6 +23,7 @@ from app.agent.nodes.generate_sql import generate_sql
 from app.agent.nodes.merge_retrieved_info import merge_retrieved_info
 from app.agent.nodes.recall_column import recall_column
 from app.agent.nodes.recall_metric import recall_metric
+from app.agent.nodes.recall_table import recall_table
 from app.agent.nodes.recall_value import recall_value
 from app.agent.nodes.reconcile_metric_columns import reconcile_metric_columns_node
 from app.agent.nodes.run_sql import run_sql
@@ -40,12 +42,14 @@ from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.repositories.qdrant.table_qdrant_repository import TableQdrantRepository
 
 # StateGraph 声明整张图使用的状态结构和运行时上下文结构
 graph_builder = StateGraph(state_schema=DataAgentState, context_schema=DataAgentContext)
 
 # 注册节点：每个节点负责问数链路中的一个清晰步骤
 graph_builder.add_node("extract_keywords", extract_keywords)
+graph_builder.add_node("recall_table", recall_table)
 graph_builder.add_node("recall_column", recall_column)
 graph_builder.add_node("recall_value", recall_value)
 graph_builder.add_node("recall_metric", recall_metric)
@@ -62,15 +66,19 @@ graph_builder.add_node("run_sql", run_sql)
 # 从用户问题开始，先抽取关键词作为后续检索的基础
 graph_builder.add_edge(START, "extract_keywords")
 
-# 关键词抽取后并行进入三类召回，分别面向字段 字段值和业务指标
-graph_builder.add_edge("extract_keywords", "recall_column")
+# 关键词抽取后，表级路由、字段取值和指标三路并行；
+# 字段召回要等表级路由给出候选表范围，再按 table_id 过滤
+graph_builder.add_edge("extract_keywords", "recall_table")
 graph_builder.add_edge("extract_keywords", "recall_value")
 graph_builder.add_edge("extract_keywords", "recall_metric")
+graph_builder.add_edge("recall_table", "recall_column")
 
-# 三路召回都完成后，再进入统一的信息合并节点
-graph_builder.add_edge("recall_column", "merge_retrieved_info")
-graph_builder.add_edge("recall_value", "merge_retrieved_info")
-graph_builder.add_edge("recall_metric", "merge_retrieved_info")
+# 三路召回都完成后，再进入统一的信息合并节点。
+# 必须用列表源写法：recall_column 比另外两路晚一个超步，分开写三条边时
+# 合并节点会在 recall_column 完成前就被另两路触发，拿到缺失的 State 键。
+graph_builder.add_edge(
+    ["recall_column", "recall_value", "recall_metric"], "merge_retrieved_info"
+)
 
 # 合并后的候选信息继续拆成表过滤和指标过滤两条线
 graph_builder.add_edge("merge_retrieved_info", "filter_table")
@@ -137,6 +145,9 @@ if __name__ == "__main__":
             metric_qdrant_repository = MetricQdrantRepository(
                 qdrant_client_manager.client
             )
+            table_qdrant_repository = TableQdrantRepository(
+                qdrant_client_manager.client
+            )
             value_es_repository = ValueESRepository(
                 es_client_manager.client, index_name=app_config.es.index_name
             )
@@ -147,6 +158,7 @@ if __name__ == "__main__":
                 column_qdrant_repository=column_qdrant_repository,
                 embedding_client=embedding_client_manager.client,
                 metric_qdrant_repository=metric_qdrant_repository,
+                table_qdrant_repository=table_qdrant_repository,
                 value_es_repository=value_es_repository,
                 meta_mysql_repository=meta_mysql_repository,
                 dw_mysql_repository=dw_mysql_repository,

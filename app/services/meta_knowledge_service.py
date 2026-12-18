@@ -25,7 +25,13 @@ from omegaconf import OmegaConf
 from app.conf.meta_config import MetaConfig
 from app.core.log import logger
 from app.core.model_identity import current_model_slug, probe_dimension
-from app.core.point_id import KIND_ALIAS, KIND_DESC, KIND_NAME, build_point_id
+from app.core.point_id import (
+    KIND_ALIAS,
+    KIND_DESC,
+    KIND_DOMAIN,
+    KIND_NAME,
+    build_point_id,
+)
 from app.core.point_payload import PAYLOAD_CONTENT_HASH, build_payload
 from app.entities.column_info import ColumnInfo
 from app.entities.column_metric import ColumnMetric
@@ -37,6 +43,7 @@ from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.repositories.qdrant.table_qdrant_repository import TableQdrantRepository
 from app.services.metric_validator import validate_metrics
 
 # 构建入口只会用到这两种模式：--rebuild 时重建，否则只做一致性校验
@@ -54,6 +61,7 @@ class MetaKnowledgeService:
         embedding_client: HuggingFaceEndpointEmbeddings,
         value_es_repository: ValueESRepository,
         metric_qdrant_repository: MetricQdrantRepository,
+        table_qdrant_repository: TableQdrantRepository,
     ):
         # meta repository 负责结构化元数据的落库
         self.meta_mysql_repository: MetaMySQLRepository = meta_mysql_repository
@@ -67,6 +75,8 @@ class MetaKnowledgeService:
         self.value_es_repository: ValueESRepository = value_es_repository
         # 指标向量集合和字段向量集合分开管理，便于后续按对象类型独立召回
         self.metric_qdrant_repository: MetricQdrantRepository = metric_qdrant_repository
+        # 表级向量集合：先召回候选表，再在候选表范围内召回字段
+        self.table_qdrant_repository: TableQdrantRepository = table_qdrant_repository
         # 模型输出维度一次构建只探测一次，两个集合共用
         self._probed_size: int | None = None
 
@@ -85,7 +95,7 @@ class MetaKnowledgeService:
 
     async def _save_tables_to_meta_db(
         self, meta_config: MetaConfig
-    ) -> list[ColumnInfo]:
+    ) -> tuple[list[TableInfo], list[ColumnInfo]]:
         """把配置里的表字段信息补齐后写入 Meta MySQL"""
         # tables / metrics 在配置里允许为空，统一在这一层收敛成空列表
         tables = meta_config.tables or []
@@ -128,7 +138,7 @@ class MetaKnowledgeService:
         await self.meta_mysql_repository.save_column_infos(column_infos)
         await self.meta_mysql_repository.session.commit()
 
-        return column_infos
+        return table_infos, column_infos
 
     async def _prune_column_infos(
         self, meta_config: MetaConfig, column_infos: list[ColumnInfo]
@@ -191,6 +201,15 @@ class MetaKnowledgeService:
             (KIND_NAME, metric_info.name),
             (KIND_DESC, metric_info.description),
             *[(KIND_ALIAS, alias) for alias in metric_info.alias],
+        ]
+
+    @staticmethod
+    def _table_point_items(table_info: TableInfo) -> list[tuple[str, str]]:
+        """表的语义入口：表名、描述、业务域"""
+        return [
+            (KIND_NAME, table_info.name),
+            (KIND_DESC, table_info.description),
+            (KIND_DOMAIN, table_info.domain),
         ]
 
     async def _sync_points(self, repository, points: list[dict], label: str) -> dict:
@@ -273,6 +292,49 @@ class MetaKnowledgeService:
             self._probed_size = await probe_dimension(self.embedding_client)
             logger.info(f"Embedding 模型输出维度：{self._probed_size}")
         return self._probed_size
+
+    async def _save_table_info_to_qdrant(
+        self,
+        meta_config: MetaConfig,
+        table_infos: list[TableInfo],
+        ensure_mode: BuildMode = "check",
+    ):
+        """把表元数据推进成向量点，并清理配置里已经删除的点"""
+        await self.table_qdrant_repository.ensure_collection(
+            await self._embedding_size(), mode=ensure_mode
+        )
+
+        points: list[dict] = []
+        for table_info in table_infos:
+            payload = asdict(table_info)
+            points.extend(
+                self._build_points(
+                    table_info.id,
+                    payload,
+                    self._table_point_items(table_info),
+                    current_model_slug(),
+                )
+            )
+
+        stats = await self._sync_points(self.table_qdrant_repository, points, "表向量")
+
+        # 删除检测：本次声明的表范围内，库里有但这次算不出来的点是幽灵点
+        tables = meta_config.tables or []
+        table_ids = [table.name for table in tables]
+        existing = await self.table_qdrant_repository.fetch_scope_payloads(table_ids)
+        expected_ids = {point["id"] for point in points}
+        stale_ids = [point_id for point_id in existing if point_id not in expected_ids]
+        if stale_ids:
+            await self.table_qdrant_repository.delete_by_ids(stale_ids)
+            logger.info(f"Qdrant 清理失效表向量点 {len(stale_ids)} 个")
+
+        actual = await self.table_qdrant_repository.count_by_table_ids(table_ids)
+        if actual != len(expected_ids):
+            logger.warning(
+                f"表向量点数与预期不一致：预期 {len(expected_ids)}，实际 {actual}"
+            )
+        stats["deleted"] = len(stale_ids)
+        return stats
 
     async def _save_column_info_to_qdrant(
         self,
@@ -488,7 +550,14 @@ class MetaKnowledgeService:
             # 先删下游再删表本身
             await self.meta_mysql_repository.delete_column_infos(removed_columns)
             await self.meta_mysql_repository.delete_table_infos(removed_tables)
-            # Qdrant 侧按表过滤删除，不依赖前面算出的 column id
+            # 表级向量点按表 id 删除，字段向量点按 table_id 删除
+            stale_table_points = await self.table_qdrant_repository.fetch_scope_payloads(
+                removed_tables
+            )
+            if stale_table_points:
+                await self.table_qdrant_repository.delete_by_ids(
+                    list(stale_table_points)
+                )
             existing = await self.column_qdrant_repository.fetch_scope_payloads(
                 removed_tables
             )
@@ -559,9 +628,16 @@ class MetaKnowledgeService:
             # 根据配置文件判断后续要进入哪条构建链路
             if meta_config.tables:
                 # 将表信息和字段信息保存到 Meta MySQL
-                column_infos = await self._save_tables_to_meta_db(meta_config)
+                table_infos, column_infos = await self._save_tables_to_meta_db(
+                    meta_config
+                )
                 await self._prune_column_infos(meta_config, column_infos)
                 logger.info("保存表信息和字段信息到 Meta MySQL")
+                # 对表信息建立向量索引，作为字段召回前的路线由
+                await self._save_table_info_to_qdrant(
+                    meta_config, table_infos, ensure_mode=ensure_mode
+                )
+                logger.info("为表信息建立向量索引")
                 # 对字段信息建立向量索引
                 await self._save_column_info_to_qdrant(
                     meta_config, column_infos, ensure_mode=ensure_mode

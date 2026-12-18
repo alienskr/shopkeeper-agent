@@ -45,6 +45,7 @@ from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.repositories.qdrant.table_qdrant_repository import TableQdrantRepository
 from eval.metrics import average, precision_rate, recall_rate, result_matches
 from eval.sql_pattern import judge_structure
 
@@ -105,6 +106,9 @@ async def _run_once(question: dict) -> dict:
             ),
             embedding_client=embedding_client_manager.client,
             metric_qdrant_repository=MetricQdrantRepository(
+                qdrant_client_manager.client
+            ),
+            table_qdrant_repository=TableQdrantRepository(
                 qdrant_client_manager.client
             ),
             value_es_repository=ValueESRepository(

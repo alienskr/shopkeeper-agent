@@ -93,6 +93,14 @@ recall:
   metric:
     score_threshold: 0.6
     limit: 20
+  # 表级前置路由：先召回候选表，再做字段召回。
+  # 阈值 0.3 来自 21 条含 gold_tables 的评测样本扫描：
+  #   0.40 -> 表召回率 85.4%（dim_date / fact_order 漏召回）
+  #   0.35 -> 97.6%
+  #   0.30 -> 100%，当前只有 5 张表，候选数可控
+  table:
+    score_threshold: 0.3
+    limit: 10
   # ES 的分数是 BM25，和余弦相似度不可比。这个值还没有扫过，
   # 需要在 L2 里单独做一次取值召回扫描才能定。
   value:

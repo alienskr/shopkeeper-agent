@@ -72,6 +72,7 @@ def build_runtime(column_threshold: float, column_limit: int) -> types.SimpleNam
             score_threshold=column_threshold, limit=column_limit
         ),
         metric=base.metric,
+        table=base.table,
         value=base.value,
     )
     return types.SimpleNamespace(

@@ -25,6 +25,7 @@ from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.repositories.qdrant.table_qdrant_repository import TableQdrantRepository
 from app.services.query_service import QueryService
 
 
@@ -77,6 +78,12 @@ async def get_metric_qdrant_repository() -> MetricQdrantRepository:
     return MetricQdrantRepository(qdrant_client_manager.client)
 
 
+async def get_table_qdrant_repository() -> TableQdrantRepository:
+    """创建表向量检索仓储"""
+
+    return TableQdrantRepository(qdrant_client_manager.client)
+
+
 async def get_value_es_repository() -> ValueESRepository:
     """创建字段取值全文检索仓储"""
 
@@ -99,6 +106,9 @@ async def get_query_service(
     metric_qdrant_repository: Annotated[
         MetricQdrantRepository, Depends(get_metric_qdrant_repository)
     ],
+    table_qdrant_repository: Annotated[
+        TableQdrantRepository, Depends(get_table_qdrant_repository)
+    ],
     value_es_repository: Annotated[ValueESRepository, Depends(get_value_es_repository)],
 ) -> QueryService:
     """组装一次查询所需的业务服务"""
@@ -110,5 +120,6 @@ async def get_query_service(
         dw_mysql_repository=dw_mysql_repository,
         column_qdrant_repository=column_qdrant_repository,
         metric_qdrant_repository=metric_qdrant_repository,
+        table_qdrant_repository=table_qdrant_repository,
         value_es_repository=value_es_repository,
     )

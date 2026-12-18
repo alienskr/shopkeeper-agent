@@ -23,6 +23,7 @@ from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.repositories.qdrant.table_qdrant_repository import TableQdrantRepository
 from app.services.meta_knowledge_service import MetaKnowledgeService
 
 
@@ -59,6 +60,7 @@ async def build(
             es_client_manager.client, index_name=app_config.es.index_name
         )
         metric_qdrant_repository = MetricQdrantRepository(qdrant_client_manager.client)
+        table_qdrant_repository = TableQdrantRepository(qdrant_client_manager.client)
 
         # 创建 service 对象，并把 repository 注入进去
         meta_knowledge_service = MetaKnowledgeService(
@@ -68,6 +70,7 @@ async def build(
             embedding_client=embedding_client,
             value_es_repository=value_es_repository,
             metric_qdrant_repository=metric_qdrant_repository,
+            table_qdrant_repository=table_qdrant_repository,
         )
 
         # 真正进入服务层的构建逻辑

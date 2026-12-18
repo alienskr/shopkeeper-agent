@@ -28,6 +28,7 @@ from app.core.log import logger
 from app.core.model_identity import current_model_slug, probe_dimension
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.repositories.qdrant.table_qdrant_repository import TableQdrantRepository
 
 
 async def _probe_mysql(manager, name: str):
@@ -106,6 +107,7 @@ async def _verify_knowledge_base():
     repositories = (
         ColumnQdrantRepository(qdrant_client_manager.client),
         MetricQdrantRepository(qdrant_client_manager.client),
+        TableQdrantRepository(qdrant_client_manager.client),
     )
     for repository in repositories:
         await repository.ensure_collection(size, mode="verify")

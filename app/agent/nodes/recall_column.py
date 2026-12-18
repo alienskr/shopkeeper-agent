@@ -11,6 +11,7 @@ import time
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
+from qdrant_client.http import models
 
 from app.agent.context import DataAgentContext
 from app.agent.eval_trace import log_recall, log_stage
@@ -71,6 +72,28 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
         recall_config = runtime.context.get("recall_config") or app_config.recall
         column_recall_config = recall_config.column
 
+        # 第 21 项：表级前置路由召回的候选表决定字段检索范围。
+        # 没有候选表（路由降级或旧调用方未提供）时退回全库检索，
+        # 保证单个新节点的失败不会把字段召回变成空结果。
+        candidate_table_ids = [
+            table_info.id
+            for table_info in (state.get("retrieved_table_infos") or [])
+        ]
+        table_filter = (
+            models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="table_id",
+                        match=models.MatchAny(any=candidate_table_ids),
+                    )
+                ]
+            )
+            if candidate_table_ids
+            else None
+        )
+        if table_filter is None:
+            logger.warning("表级路由无候选表，字段召回退回全库检索")
+
         # 用字段 id 做唯一键，因为多个关键词、同一字段的多个向量点都可能命中同一个字段
         column_info_map: dict[str, ColumnInfo] = {}
         for keyword in all_keywords:
@@ -86,6 +109,7 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
                 embedding,
                 score_threshold=column_recall_config.score_threshold,
                 limit=column_recall_config.limit,
+                query_filter=table_filter,
             )
             for column_info in current_column_infos:
                 if column_info.id not in column_info_map:

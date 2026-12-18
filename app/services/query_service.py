@@ -22,6 +22,7 @@ from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.repositories.qdrant.table_qdrant_repository import TableQdrantRepository
 
 
 class QueryService:
@@ -34,6 +35,7 @@ class QueryService:
         dw_mysql_repository: DWMySQLRepository,
         column_qdrant_repository: ColumnQdrantRepository,
         metric_qdrant_repository: MetricQdrantRepository,
+        table_qdrant_repository: TableQdrantRepository,
         value_es_repository: ValueESRepository,
     ):
         # MySQL 仓储分别负责元数据补全和真实数仓环境信息读取
@@ -44,6 +46,7 @@ class QueryService:
         self.embedding_client = embedding_client
         self.column_qdrant_repository = column_qdrant_repository
         self.metric_qdrant_repository = metric_qdrant_repository
+        self.table_qdrant_repository = table_qdrant_repository
         self.value_es_repository = value_es_repository
 
     async def query(self, query: str):
@@ -63,6 +66,7 @@ class QueryService:
             column_qdrant_repository=self.column_qdrant_repository,
             embedding_client=self.embedding_client,
             metric_qdrant_repository=self.metric_qdrant_repository,
+            table_qdrant_repository=self.table_qdrant_repository,
             value_es_repository=self.value_es_repository,
             meta_mysql_repository=self.meta_mysql_repository,
             dw_mysql_repository=self.dw_mysql_repository,

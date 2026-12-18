@@ -1,0 +1,71 @@
+"""
+表级前置路由节点
+
+负责先根据用户问题召回少量候选表。原来的链路是「字段召回反推出表」，
+在 3000 张表规模下，全局字段检索会被无关表的语义近邻占满 top-k，
+再按 table_id 分组得到的候选表既多又杂。
+
+改用表级向量库（表名 + 描述 + 业务域）先选表，后续 recall_column
+按候选表的 table_id 过滤字段检索范围。表级检索直接用抽取的关键词，
+不额外调 LLM 扩展，避免在字段召回前再增加一次 LLM 往返。
+"""
+
+import time
+
+from langgraph.runtime import Runtime
+
+from app.agent.context import DataAgentContext
+from app.agent.eval_trace import log_recall, log_stage
+from app.agent.recall_fallback import degraded_result
+from app.agent.state import DataAgentState
+from app.conf.app_config import app_config
+from app.core.deadline import deadline_from
+from app.core.log import logger
+from app.entities.table_info import TableInfo
+
+
+async def recall_table(state: DataAgentState, runtime: Runtime[DataAgentContext]):
+    """召回和用户问题语义相关的候选表"""
+
+    writer = runtime.stream_writer
+    step = "召回候选表"
+    writer({"type": "progress", "step": step, "status": "running"})
+    started = time.perf_counter()
+    deadline = deadline_from(runtime.context)
+
+    try:
+        deadline.begin_stage("recall")
+        keywords = state["keywords"]
+        table_qdrant_repository = runtime.context["table_qdrant_repository"]
+        embedding_client = runtime.context["embedding_client"]
+
+        recall_config = runtime.context.get("recall_config") or app_config.recall
+        table_recall_config = recall_config.table
+
+        table_info_map: dict[str, TableInfo] = {}
+        for keyword in keywords:
+            if deadline.remaining() <= 0.2:
+                logger.warning("召回阶段预算不足，提前结束表级路由")
+                break
+            embedding = await embedding_client.aembed_query(keyword)
+            current_table_infos: list[TableInfo] = (
+                await table_qdrant_repository.search(
+                    embedding,
+                    score_threshold=table_recall_config.score_threshold,
+                    limit=table_recall_config.limit,
+                )
+            )
+            for table_info in current_table_infos:
+                if table_info.id not in table_info_map:
+                    table_info_map[table_info.id] = table_info
+
+        retrieved_table_infos: list[TableInfo] = list(table_info_map.values())
+        log_recall("table", (table_info.id for table_info in retrieved_table_infos))
+        writer({"type": "progress", "step": step, "status": "success"})
+        return {"retrieved_table_infos": retrieved_table_infos}
+    except Exception as e:
+        # 表级路由失败不中断链路：字段召回会退回全库检索，但降级必须可见
+        writer({"type": "progress", "step": step, "status": "error"})
+        return degraded_result(step, e, "retrieved_table_infos")
+    finally:
+        log_stage("recall_table", time.perf_counter() - started)
