@@ -29,10 +29,12 @@ class MetricQdrantRepository:
     """负责指标向量集合的创建 写入和基础检索"""
 
     base_collection_name = "metric_info_collection"
-    # 指标侧删除检测按指标 id 过滤；模型标记用于启动校验
+    # 指标侧删除检测按指标 id 过滤；模型标记用于启动校验；
+    # domain 供后续按业务域过滤候选指标
     payload_indexes = {
         "id": models.PayloadSchemaType.KEYWORD,
         PAYLOAD_EMBEDDING_MODEL: models.PayloadSchemaType.KEYWORD,
+        "domain": models.PayloadSchemaType.KEYWORD,
     }
 
     def __init__(self, client: AsyncQdrantClient):

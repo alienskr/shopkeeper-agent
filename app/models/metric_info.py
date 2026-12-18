@@ -24,6 +24,7 @@ class MetricInfoMySQL(Base):
     # 这里直接以 JSON 数组保存字段标识列表
     relevant_columns: Mapped[list | None] = mapped_column(JSON, comment="关联字段")
     alias: Mapped[list | None] = mapped_column(JSON, comment="指标别名")
+    domain: Mapped[str | None] = mapped_column(String(32), comment="业务域")
 
     # ---- 结构化口径（可选）----
     # 三者齐备时由程序按模板拼 SQL；为 NULL 的指标仍走自然语言路径。

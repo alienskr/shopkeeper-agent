@@ -20,4 +20,5 @@ class TableInfoMySQL(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="表编号")
     name: Mapped[str | None] = mapped_column(String(128), comment="表名称")
     role: Mapped[str | None] = mapped_column(String(32), comment="表类型(fact/dim)")
+    domain: Mapped[str | None] = mapped_column(String(32), comment="业务域")
     description: Mapped[str | None] = mapped_column(Text, comment="表描述")

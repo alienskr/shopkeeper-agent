@@ -33,6 +33,7 @@ class TableConfig:
 
     name: str
     role: str
+    domain: str
     description: str
     columns: list[ColumnConfig]
 
@@ -46,6 +47,8 @@ class MetricConfig:
 
     name: str
     description: str
+    # 业务域：交易域 / 商品域 / 用户域 / 公共域，按域过滤候选表和指标的基础字段
+    domain: str
     relevant_columns: list[str]
     alias: list[str]
 

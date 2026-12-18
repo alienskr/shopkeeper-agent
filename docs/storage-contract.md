@@ -52,6 +52,8 @@ payload = build_payload(               # 附加构建元数据
 
 从 payload 还原实体前必须调用 `strip_payload_meta()`。直接把 payload 展开给 `ColumnInfo(**payload)` 会因为这些字段报未知参数。
 
+`domain`（业务域）是 `TableInfo` 和 `MetricInfo` 的实体字段，写入 MySQL 权威源，同时随 `asdict` 进入指标向量点的 payload，并在指标集合上建 KEYWORD 索引，供后续按业务域过滤。
+
 ## ES `_source`
 
 ES 文档就是 `asdict(ValueInfo)`：

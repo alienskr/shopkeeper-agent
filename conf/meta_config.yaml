@@ -1,6 +1,7 @@
 tables:
   - name: dim_region
     role: dim
+    domain: 公共域
     description: 地区维度表，用于描述订单发生的地理区域信息。
     columns:
       - name: region_id
@@ -29,6 +30,7 @@ tables:
 
   - name: dim_customer
     role: dim
+    domain: 用户域
     description: 客户维度表，描述下单客户的基本属性。
     columns:
       - name: customer_id
@@ -57,6 +59,7 @@ tables:
 
   - name: dim_product
     role: dim
+    domain: 商品域
     description: 商品维度表，描述商品的基本属性信息。
     columns:
       - name: product_id
@@ -85,6 +88,7 @@ tables:
 
   - name: dim_date
     role: dim
+    domain: 公共域
     description: 时间维度表，用于多时间粒度分析。
     columns:
       - name: date_id
@@ -119,6 +123,7 @@ tables:
 
   - name: fact_order
     role: fact
+    domain: 交易域
     description: 订单事实表，记录订单数量和金额等核心指标。
     columns:
       - name: order_id
@@ -165,6 +170,7 @@ tables:
 
 metrics:
   - name: GMV
+    domain: 交易域
     description: 全称Gross Merchandise Value，表示所有订单的成交金额总和。
     relevant_columns:
       - fact_order.order_amount
@@ -173,6 +179,7 @@ metrics:
     type: sum
     expr: fact_order.order_amount
   - name: AOV
+    domain: 交易域
     description: 全称Average Order Value，表示所有订单的成交金额平均值。
     relevant_columns:
       - fact_order.order_amount

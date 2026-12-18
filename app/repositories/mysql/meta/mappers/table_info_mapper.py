@@ -23,6 +23,7 @@ class TableInfoMapper:
             id=table_info_mysql.id,
             name=table_info_mysql.name or "",
             role=table_info_mysql.role or "",
+            domain=table_info_mysql.domain or "",
             description=table_info_mysql.description or "",
         )
 
@@ -37,5 +38,6 @@ class TableInfoMapper:
             id=table_info.id,
             name=table_info.name,
             role=table_info.role,
+            domain=table_info.domain,
             description=table_info.description,
         )

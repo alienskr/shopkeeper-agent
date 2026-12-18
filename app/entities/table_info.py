@@ -15,4 +15,6 @@ class TableInfo:
     id: str
     name: str
     role: str
+    # 业务域：交易域 / 商品域 / 用户域 / 公共域
+    domain: str
     description: str

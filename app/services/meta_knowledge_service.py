@@ -70,6 +70,19 @@ class MetaKnowledgeService:
         # 模型输出维度一次构建只探测一次，两个集合共用
         self._probed_size: int | None = None
 
+    @staticmethod
+    def _validate_domains(meta_config: MetaConfig):
+        """业务域不能为空：按域过滤依赖它，空值会让对象在分域召回时无处可归"""
+        missing: list[str] = []
+        for table in meta_config.tables or []:
+            if not table.domain.strip():
+                missing.append(f"表 {table.name}")
+        for metric in meta_config.metrics or []:
+            if not metric.domain.strip():
+                missing.append(f"指标 {metric.name}")
+        if missing:
+            raise ValueError(f"以下对象未声明业务域 domain：{', '.join(missing)}")
+
     async def _save_tables_to_meta_db(
         self, meta_config: MetaConfig
     ) -> list[ColumnInfo]:
@@ -85,6 +98,7 @@ class MetaKnowledgeService:
                 id=table.name,
                 name=table.name,
                 role=table.role,
+                domain=table.domain.strip(),
                 description=table.description,
             )
             table_infos.append(table_info)
@@ -375,6 +389,7 @@ class MetaKnowledgeService:
                 description=metric.description,
                 relevant_columns=metric.relevant_columns,
                 alias=metric.alias,
+                domain=metric.domain.strip(),
                 type=metric.type,
                 expr=metric.expr,
                 filters=metric.filters,
@@ -536,6 +551,7 @@ class MetaKnowledgeService:
         )
 
         try:
+            self._validate_domains(meta_config)
             # 本次构建产生的字段信息。配置只写 metrics 不写 tables 时，
             # 这个列表会保持为空，后面从库里加载已有字段供指标校验使用。
             column_infos: list[ColumnInfo] = []

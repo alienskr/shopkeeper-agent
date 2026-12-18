@@ -10,6 +10,7 @@ CREATE TABLE table_info
     id          VARCHAR(64) PRIMARY KEY COMMENT '表编号',
     name        VARCHAR(128) NOT NULL COMMENT '表名称',
     role        VARCHAR(32) NOT NULL COMMENT '表类型(fact/dim)',
+    domain      VARCHAR(32) NOT NULL COMMENT '业务域(交易域/商品域/用户域/公共域)',
     description TEXT NOT NULL COMMENT '表描述'
 );
 
@@ -36,6 +37,7 @@ CREATE TABLE metric_info
     description      TEXT NOT NULL COMMENT '指标描述',
     relevant_columns JSON NOT NULL COMMENT '关联的列',
     alias            JSON NOT NULL COMMENT '指标别名',
+    domain           VARCHAR(32) NOT NULL COMMENT '业务域(交易域/商品域/用户域/公共域)',
     type             VARCHAR(32) COMMENT '聚合方式(sum/avg/count/count_distinct)',
     expr             VARCHAR(128) COMMENT '聚合表达式',
     filters          JSON COMMENT '固定过滤条件'
