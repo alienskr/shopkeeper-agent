@@ -43,14 +43,26 @@ def _join_ids(ids: Iterable[str]) -> str:
     return ",".join(id_list) if id_list else "-"
 
 
-def log_recall(stage: str, ids: Iterable[str]) -> None:
+def log_recall(
+    stage: str,
+    ids: Iterable[str],
+    scores: dict[str, float] | None = None,
+) -> None:
     """记录一路召回的命中结果
 
-    stage 取值见各召回节点：column / metric / value。
+    stage 取值见各召回节点：column / metric / value / table。
     这是字段召回率、表召回率的原始输入。
+
+    scores 按 id 输出召回分数，用来分析「召回了但后续没被选中」的样本：
+    只看 id 分不清是分数本来就低，还是模型判断剔掉了。格式与 ids 一样
+    按 id 排序，方便两次运行做 diff。
     """
     id_list = list(ids)
-    logger.info(f"[recall] stage={stage} count={len(id_list)} ids={_join_ids(id_list)}")
+    line = f"[recall] stage={stage} count={len(id_list)} ids={_join_ids(id_list)}"
+    if scores:
+        score_text = ",".join(f"{key}:{scores[key]:.3f}" for key in sorted(scores))
+        line += f" scores={score_text}"
+    logger.info(line)
 
 
 def log_merged(columns: Iterable[str], tables: Iterable[str]) -> None:

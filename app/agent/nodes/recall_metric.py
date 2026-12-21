@@ -67,8 +67,9 @@ async def recall_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
         recall_config = runtime.context.get("recall_config") or app_config.recall
         metric_recall_config = recall_config.metric
 
-        # 用指标 id 做唯一键，避免多个关键词命中同一个指标时重复写入 state
-        metric_info_map: dict[str, MetricInfo] = {}
+        # 用指标 id 做唯一键，避免多个关键词命中同一个指标时重复写入 state；
+        # 同一指标被多次命中时保留分数最高的一次
+        metric_info_map: dict[str, tuple[MetricInfo, float]] = {}
         for keyword in all_keywords:
             # 阶段预算不够一次 embedding + 检索时提前收尾，已召回的结果保留
             if deadline.remaining() <= 0.2:
@@ -77,19 +78,26 @@ async def recall_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
             # 指标库是向量集合，查询词必须先 Embedding 成 query vector
             embedding = await embedding_client.aembed_query(keyword)
             current_metric_infos: list[
-                MetricInfo
+                tuple[MetricInfo, float]
             ] = await metric_qdrant_repository.search(
                 embedding,
                 score_threshold=metric_recall_config.score_threshold,
                 limit=metric_recall_config.limit,
             )
-            for metric_info in current_metric_infos:
-                if metric_info.id not in metric_info_map:
-                    metric_info_map[metric_info.id] = metric_info
+            for metric_info, score in current_metric_infos:
+                existing = metric_info_map.get(metric_info.id)
+                if existing is None or score > existing[1]:
+                    metric_info_map[metric_info.id] = (metric_info, score)
 
-        # 写回 state 的是业务实体列表，后续过滤节点不需要关心 Qdrant 原始 point 结构
-        retrieved_metric_infos: list[MetricInfo] = list(metric_info_map.values())
-        log_recall("metric", (metric_info.id for metric_info in retrieved_metric_infos))
+        # 写回 state 的是按分数降序的 (MetricInfo, 分数) 列表，
+        # 后续过滤节点不需要关心 Qdrant 原始 point 结构
+        retrieved_metric_infos: list[tuple[MetricInfo, float]] = sorted(
+            metric_info_map.values(), key=lambda item: item[1], reverse=True
+        )
+        metric_scores = {
+            metric_info.id: score for metric_info, score in retrieved_metric_infos
+        }
+        log_recall("metric", metric_scores.keys(), metric_scores)
         writer({"type": "progress", "step": step, "status": "success"})
         return {"retrieved_metric_infos": retrieved_metric_infos}
     except Exception as e:

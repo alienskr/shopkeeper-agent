@@ -272,8 +272,8 @@ class ColumnQdrantRepository:
         limit: int,
         *,
         query_filter: models.Filter | None = None,
-    ) -> list[ColumnInfo]:
-        """按向量相似度检索字段元数据，并还原为 ColumnInfo 实体
+    ) -> list[tuple[ColumnInfo, float]]:
+        """按向量相似度检索字段元数据，返回 (实体, 分数) 并按语义保留分数
 
         score_threshold 和 limit 不给默认值：选多少是调用方的决定，
         仓储只负责按给定参数查。参数放在 conf/app_config.yaml 的 recall 段，
@@ -283,6 +283,9 @@ class ColumnQdrantRepository:
         过滤必须交给 Qdrant 在算 top-k 之前完成：如果先取全库 top-k 再在
         Python 里筛，无关点会占掉 limit 名额，过滤后条数不足且漏掉目标范围
         里本应召回的字段。传 None 时行为和原来一致。
+
+        返回值带分数：调用方需要排序、截断和日志分析都依赖它。
+        分数不写进实体，避免 asdict 序列化时混进 payload。
         """
         result = await self.client.query_points(
             collection_name=self.collection_name,
@@ -293,5 +296,6 @@ class ColumnQdrantRepository:
         )
         # payload 里混有构建元数据字段，构造实体前必须先过滤掉
         return [
-            ColumnInfo(**strip_payload_meta(point.payload)) for point in result.points
+            (ColumnInfo(**strip_payload_meta(point.payload)), float(point.score))
+            for point in result.points
         ]

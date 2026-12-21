@@ -228,8 +228,8 @@ class TableQdrantRepository:
         limit: int,
         *,
         query_filter: models.Filter | None = None,
-    ) -> list[TableInfo]:
-        """按向量相似度检索表元数据，并还原为 TableInfo 实体
+    ) -> list[tuple[TableInfo, float]]:
+        """按向量相似度检索表元数据，返回 (实体, 分数)
 
         score_threshold 和 limit 由调用方按配置传入。
         query_filter 按 payload 前置过滤，后续可用于限定业务域。
@@ -243,5 +243,6 @@ class TableQdrantRepository:
         )
         # payload 里混有构建元数据字段，构造实体前必须先过滤掉
         return [
-            TableInfo(**strip_payload_meta(point.payload)) for point in result.points
+            (TableInfo(**strip_payload_meta(point.payload)), float(point.score))
+            for point in result.points
         ]

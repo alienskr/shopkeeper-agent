@@ -41,9 +41,15 @@ async def merge_retrieved_info(
     writer({"type": "progress", "step": step, "status": "running"})
 
     try:
-        retrieved_column_infos: list[ColumnInfo] = state["retrieved_column_infos"]
-        retrieved_metric_infos: list[MetricInfo] = state["retrieved_metric_infos"]
-        retrieved_value_infos: list[ValueInfo] = state["retrieved_value_infos"]
+        retrieved_column_infos: list[tuple[ColumnInfo, float]] = state[
+            "retrieved_column_infos"
+        ]
+        retrieved_metric_infos: list[tuple[MetricInfo, float]] = state[
+            "retrieved_metric_infos"
+        ]
+        retrieved_value_infos: list[tuple[ValueInfo, float]] = state[
+            "retrieved_value_infos"
+        ]
 
         meta_mysql_repository = runtime.context["meta_mysql_repository"]
 
@@ -54,15 +60,21 @@ async def merge_retrieved_info(
         # 1. 以 column_id 为 key 合并字段信息
         # 三路召回可能命中同一个字段，用 dict 可以自然去重；
         # 后续指标依赖字段和字段取值也都通过 column_id 合并进来。
-        retrieved_column_infos_map: dict[str, ColumnInfo] = {
-            retrieved_column_info.id: retrieved_column_info
-            for retrieved_column_info in retrieved_column_infos
-        }
+        # column_scores 只记录向量字段召回给出的分数，后续补齐字段没有分数
+        retrieved_column_infos_map: dict[str, ColumnInfo] = {}
+        column_scores: dict[str, float] = {}
+        for retrieved_column_info, score in retrieved_column_infos:
+            existing_score = column_scores.get(retrieved_column_info.id)
+            if existing_score is None or score > existing_score:
+                retrieved_column_infos_map[retrieved_column_info.id] = (
+                    retrieved_column_info
+                )
+                column_scores[retrieved_column_info.id] = score
 
         # 2. 补齐指标依赖字段
         # 指标告诉模型“怎么算”，但生成 SQL 还需要知道指标依赖哪些真实字段。
         # 如果相关字段没有被字段召回命中，就从 Meta MySQL 里按 id 查出来补进上下文。
-        for retrieved_metric_info in retrieved_metric_infos:
+        for retrieved_metric_info, _metric_score in retrieved_metric_infos:
             for relevant_column in retrieved_metric_info.relevant_columns:
                 if relevant_column not in retrieved_column_infos_map:
                     # 仓库签名是 ColumnInfo | None：配置里写了不存在的字段、
@@ -87,7 +99,9 @@ async def merge_retrieved_info(
         # examples 是构建时抽样的静态样本，retrieved_values 是「用户这次提到的值
         # 确实存在于这个字段」，两者语义不同，混在一起会让模型分不清哪个更可信。
         retrieved_values_map: dict[str, list] = {}
-        for retrieved_value_info in retrieved_value_infos:
+        # retrieved_value_infos 已在取值召回节点按 BM25 分数降序，同一字段的
+        # 取值按遇到顺序追加即保持高相关在前
+        for retrieved_value_info, _value_score in retrieved_value_infos:
             value = retrieved_value_info.value
             column_id = retrieved_value_info.column_id
             if column_id not in retrieved_column_infos_map:
@@ -113,7 +127,17 @@ async def merge_retrieved_info(
         # SQL 生成提示词通常按“表 -> 字段列表”的方式描述结构，
         # 所以这里先把分散的字段按 table_id 归到各自所属表下面。
         table_to_columns_map: dict[str, list[ColumnInfo]] = {}
-        for column_info in retrieved_column_infos_map.values():
+        # 先按召回分数降序排列所有字段，再按表分组。这样表内高相关字段在前，
+        # 表之间由各表最高分字段决定先后，进 filter / generate_sql 的 prompt
+        # 顺序才和问题相关性一致。
+        # 指标依赖、取值命中的字段、主外键、确定性补齐字段没有向量召回分数，
+        # 用 -inf 排在召回字段之后；同分时稳定排序保留原有相对顺序。
+        ordered_columns = sorted(
+            retrieved_column_infos_map.values(),
+            key=lambda column_info: column_scores.get(column_info.id, float("-inf")),
+            reverse=True,
+        )
+        for column_info in ordered_columns:
             table_id = column_info.table_id
             if table_id not in table_to_columns_map:
                 table_to_columns_map[table_id] = []
@@ -210,6 +234,10 @@ async def merge_retrieved_info(
         # 7. 生成指标上下文
         # 指标上下文保留名称 描述 别名和依赖字段，足够让模型理解业务口径。
         # 结构化口径（type / expr / filters）一并带过去，供生成前判定能否走模板。
+        # 指标同样按分数降序进入提示词上下文
+        ordered_metric_infos = sorted(
+            retrieved_metric_infos, key=lambda item: item[1], reverse=True
+        )
         metric_infos: list[MetricInfoState] = [
             MetricInfoState(
                 name=retrieved_metric_info.name,
@@ -220,7 +248,7 @@ async def merge_retrieved_info(
                 expr=retrieved_metric_info.expr,
                 filters=retrieved_metric_info.filters,
             )
-            for retrieved_metric_info in retrieved_metric_infos
+            for retrieved_metric_info, _metric_score in ordered_metric_infos
         ]
 
         logger.info(

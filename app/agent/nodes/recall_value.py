@@ -67,26 +67,39 @@ async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]
         recall_config = runtime.context.get("recall_config") or app_config.recall
         value_recall_config = recall_config.value
 
-        # 用 ValueInfo.id 去重，避免多个关键词命中同一条字段值记录
-        value_infos_map: dict[str, ValueInfo] = {}
+        # 用 ValueInfo.id 去重，避免多个关键词命中同一条字段值记录；
+        # 同一条记录被多次命中时保留 BM25 分数最高的一次
+        value_infos_map: dict[str, tuple[ValueInfo, float]] = {}
         for keyword in all_keywords:
             # 阶段预算不够一次 ES 检索时提前收尾，已召回的结果保留
             if deadline.remaining() <= 0.1:
                 logger.warning("召回阶段预算不足，提前结束取值召回")
                 break
-            current_value_infos: list[ValueInfo] = await value_es_repository.search(
+            current_value_infos: list[
+                tuple[ValueInfo, float]
+            ] = await value_es_repository.search(
                 keyword,
                 score_threshold=value_recall_config.score_threshold,
                 limit=value_recall_config.limit,
             )
-            for current_value_info in current_value_infos:
-                if current_value_info.id not in value_infos_map:
-                    value_infos_map[current_value_info.id] = current_value_info
+            for current_value_info, score in current_value_infos:
+                existing = value_infos_map.get(current_value_info.id)
+                if existing is None or score > existing[1]:
+                    value_infos_map[current_value_info.id] = (
+                        current_value_info,
+                        score,
+                    )
 
-        # 写回 state 的是去重后的字段值实体，后续合并节点再决定如何组织上下文
-        retrieved_value_infos: list[ValueInfo] = list(value_infos_map.values())
+        # 写回 state 的是按 BM25 分数降序的 (ValueInfo, 分数) 列表，
+        # 后续合并节点再决定如何组织上下文
+        retrieved_value_infos: list[tuple[ValueInfo, float]] = sorted(
+            value_infos_map.values(), key=lambda item: item[1], reverse=True
+        )
         # 取值召回的 id 是「字段 id + 值」的复合 key，直接用 entity.id 记
-        log_recall("value", (value_info.id for value_info in retrieved_value_infos))
+        value_scores = {
+            value_info.id: score for value_info, score in retrieved_value_infos
+        }
+        log_recall("value", value_scores.keys(), value_scores)
         writer({"type": "progress", "step": step, "status": "success"})
         return {"retrieved_value_infos": retrieved_value_infos}
     except Exception as e:

@@ -99,19 +99,19 @@ async def run_case(
             result = await value_repository.search(
                 case.query, score_threshold=threshold, limit=limit
             )
-            actual_ids = [value_info.column_id for value_info in result]
+            actual_ids = [value_info.column_id for value_info, _score in result]
         else:
             embedding = await embedding_client_manager.client.aembed_query(case.query)
             if case.kind == "metric":
                 result = await metric_repository.search(
                     embedding, score_threshold=threshold, limit=limit
                 )
-                actual_ids = [metric_info.id for metric_info in result]
+                actual_ids = [metric_info.id for metric_info, _score in result]
             else:
                 result = await column_repository.search(
                     embedding, score_threshold=threshold, limit=limit
                 )
-                actual_ids = [column_info.id for column_info in result]
+                actual_ids = [column_info.id for column_info, _score in result]
     except Exception as e:  # noqa: BLE001 - 单条用例失败不能中断整轮
         return {
             "passed": False,

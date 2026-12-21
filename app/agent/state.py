@@ -98,11 +98,13 @@ class DataAgentState(TypedDict):
 
     query: str  # 用户输入的查询
     keywords: list[str]  # 抽取的关键词
-    # 表级前置路由召回的候选表，字段召回按它的 table_id 范围过滤
-    retrieved_table_infos: list[TableInfo]
-    retrieved_column_infos: list[ColumnInfo]  # 检索到的字段信息
-    retrieved_metric_infos: list[MetricInfo]  # 检索到的指标信息
-    retrieved_value_infos: list[ValueInfo]  # 检索到的取值信息
+    # 召回结果统一存 (实体, 分数) 元组。分数是 Qdrant 余弦相似度或 ES BM25，
+    # 只用于排序、截断和日志分析，不写进实体，避免随 asdict 进入 payload / _source。
+    # 各通道分数不是同一量纲，只在本通道内比较。
+    retrieved_table_infos: list[tuple[TableInfo, float]]
+    retrieved_column_infos: list[tuple[ColumnInfo, float]]  # 检索到的字段信息
+    retrieved_metric_infos: list[tuple[MetricInfo, float]]  # 检索到的指标信息
+    retrieved_value_infos: list[tuple[ValueInfo, float]]  # 检索到的取值信息
 
     table_infos: list[TableInfoState]  # 合并和补齐后的表结构上下文
     # 过滤前的完整候选池。filter_table 会从这个池子里裁剪，

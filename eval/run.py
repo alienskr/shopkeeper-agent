@@ -108,9 +108,7 @@ async def _run_once(question: dict) -> dict:
             metric_qdrant_repository=MetricQdrantRepository(
                 qdrant_client_manager.client
             ),
-            table_qdrant_repository=TableQdrantRepository(
-                qdrant_client_manager.client
-            ),
+            table_qdrant_repository=TableQdrantRepository(qdrant_client_manager.client),
             value_es_repository=ValueESRepository(
                 es_client_manager.client, index_name=app_config.es.index_name
             ),
@@ -172,7 +170,9 @@ async def _run_once(question: dict) -> dict:
             # 「召回 + 主外键兜底」差多少。两个数一起看才知道召回瓶颈在哪一段。
             "recall_columns": [
                 column_info.id
-                for column_info in (final_state.get("retrieved_column_infos") or [])
+                for column_info, _score in (
+                    final_state.get("retrieved_column_infos") or []
+                )
             ],
             "candidate_tables": [
                 table_info["name"]

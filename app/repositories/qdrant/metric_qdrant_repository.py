@@ -236,8 +236,8 @@ class MetricQdrantRepository:
         limit: int,
         *,
         query_filter: models.Filter | None = None,
-    ) -> list[MetricInfo]:
-        """按向量相似度检索指标元数据，并还原为 MetricInfo 实体
+    ) -> list[tuple[MetricInfo, float]]:
+        """按向量相似度检索指标元数据，返回 (实体, 分数)
 
         score_threshold 和 limit 不给默认值，由调用方按 conf 传入。
         指标库规模远小于字段库，同样参数下严格程度不同，必须分开配。
@@ -255,5 +255,6 @@ class MetricQdrantRepository:
         )
         # payload 里混有构建元数据字段，构造实体前必须先过滤掉
         return [
-            MetricInfo(**strip_payload_meta(point.payload)) for point in result.points
+            (MetricInfo(**strip_payload_meta(point.payload)), float(point.score))
+            for point in result.points
         ]

@@ -208,8 +208,8 @@ class ValueESRepository:
 
     async def search(
         self, keyword: str, score_threshold: float, limit: int
-    ) -> list[ValueInfo]:
-        """按关键词全文检索字段取值，并还原为 ValueInfo 实体
+    ) -> list[tuple[ValueInfo, float]]:
+        """按关键词全文检索字段取值，返回 (实体, BM25 分数)
 
         score_threshold 和 limit 不给默认值，由调用方按 conf 传入。
         ES 这里的分数是 BM25，和 Qdrant 的余弦相似度不是一个量纲，
@@ -236,5 +236,9 @@ class ValueESRepository:
                 es_breaker.record_success()
             raise
         es_breaker.record_success()
-        # ES 文档 _source 中保存的是 ValueInfo 的字段结构，业务层继续使用实体对象
-        return [ValueInfo(**hit["_source"]) for hit in resp["hits"]["hits"]]
+        # ES 文档 _source 中保存的是 ValueInfo 的字段结构；分数单独作为元组返回，
+        # 不写进实体，避免后续 asdict 序列化时进入 _source
+        return [
+            (ValueInfo(**hit["_source"]), float(hit["_score"]))
+            for hit in resp["hits"]["hits"]
+        ]

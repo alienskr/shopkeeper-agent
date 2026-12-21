@@ -77,7 +77,7 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
         # 保证单个新节点的失败不会把字段召回变成空结果。
         candidate_table_ids = [
             table_info.id
-            for table_info in (state.get("retrieved_table_infos") or [])
+            for table_info, _score in (state.get("retrieved_table_infos") or [])
         ]
         table_filter = (
             models.Filter(
@@ -95,7 +95,8 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
             logger.warning("表级路由无候选表，字段召回退回全库检索")
 
         # 用字段 id 做唯一键，因为多个关键词、同一字段的多个向量点都可能命中同一个字段
-        column_info_map: dict[str, ColumnInfo] = {}
+        # 同一字段被多次命中时保留分数最高的一次
+        column_info_map: dict[str, tuple[ColumnInfo, float]] = {}
         for keyword in all_keywords:
             # 阶段预算不够一次 embedding + 检索时提前收尾，已召回的结果保留
             if deadline.remaining() <= 0.2:
@@ -104,23 +105,30 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
             # 查询词必须先转成向量，才能和第 9 章写入 Qdrant 的字段向量做相似度检索
             embedding = await embedding_client.aembed_query(keyword)
             current_column_infos: list[
-                ColumnInfo
+                tuple[ColumnInfo, float]
             ] = await column_qdrant_repository.search(
                 embedding,
                 score_threshold=column_recall_config.score_threshold,
                 limit=column_recall_config.limit,
                 query_filter=table_filter,
             )
-            for column_info in current_column_infos:
-                if column_info.id not in column_info_map:
-                    column_info_map[column_info.id] = column_info
+            for column_info, score in current_column_infos:
+                existing = column_info_map.get(column_info.id)
+                if existing is None or score > existing[1]:
+                    column_info_map[column_info.id] = (column_info, score)
 
-        # 写回 state 的是去重后的 ColumnInfo 列表，不暴露 Qdrant 原始 point 结构
-        retrieved_column_infos: list[ColumnInfo] = list(column_info_map.values())
+        # 写回 state 的是去重后的 (ColumnInfo, 分数) 列表，按分数降序；
+        # 不暴露 Qdrant 原始 point 结构
+        retrieved_column_infos: list[tuple[ColumnInfo, float]] = sorted(
+            column_info_map.values(), key=lambda item: item[1], reverse=True
+        )
 
         # 这是字段召回率的分母来源。记在写回 State 之前：
         # 后面的 merge 会补主外键、filter 会裁剪，那些都不属于「召回」这一步。
-        log_recall("column", (column_info.id for column_info in retrieved_column_infos))
+        column_scores = {
+            column_info.id: score for column_info, score in retrieved_column_infos
+        }
+        log_recall("column", column_scores.keys(), column_scores)
 
         writer({"type": "progress", "step": step, "status": "success"})
         return {"retrieved_column_infos": retrieved_column_infos}

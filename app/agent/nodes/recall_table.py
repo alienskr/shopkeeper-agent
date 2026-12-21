@@ -42,25 +42,33 @@ async def recall_table(state: DataAgentState, runtime: Runtime[DataAgentContext]
         recall_config = runtime.context.get("recall_config") or app_config.recall
         table_recall_config = recall_config.table
 
-        table_info_map: dict[str, TableInfo] = {}
+        # 同一张表可能被多个关键词命中（且有多个向量点），保留分数最高的一次
+        table_info_map: dict[str, tuple[TableInfo, float]] = {}
         for keyword in keywords:
             if deadline.remaining() <= 0.2:
                 logger.warning("召回阶段预算不足，提前结束表级路由")
                 break
             embedding = await embedding_client.aembed_query(keyword)
-            current_table_infos: list[TableInfo] = (
-                await table_qdrant_repository.search(
-                    embedding,
-                    score_threshold=table_recall_config.score_threshold,
-                    limit=table_recall_config.limit,
-                )
+            current_table_infos: list[
+                tuple[TableInfo, float]
+            ] = await table_qdrant_repository.search(
+                embedding,
+                score_threshold=table_recall_config.score_threshold,
+                limit=table_recall_config.limit,
             )
-            for table_info in current_table_infos:
-                if table_info.id not in table_info_map:
-                    table_info_map[table_info.id] = table_info
+            for table_info, score in current_table_infos:
+                existing = table_info_map.get(table_info.id)
+                if existing is None or score > existing[1]:
+                    table_info_map[table_info.id] = (table_info, score)
 
-        retrieved_table_infos: list[TableInfo] = list(table_info_map.values())
-        log_recall("table", (table_info.id for table_info in retrieved_table_infos))
+        # 分数高的表排前面，后续按范围过滤或裁剪时顺序有依据
+        retrieved_table_infos: list[tuple[TableInfo, float]] = sorted(
+            table_info_map.values(), key=lambda item: item[1], reverse=True
+        )
+        table_scores = {
+            table_info.id: score for table_info, score in retrieved_table_infos
+        }
+        log_recall("table", table_scores.keys(), table_scores)
         writer({"type": "progress", "step": step, "status": "success"})
         return {"retrieved_table_infos": retrieved_table_infos}
     except Exception as e:

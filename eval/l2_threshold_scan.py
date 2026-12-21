@@ -141,7 +141,7 @@ async def main() -> None:
                 for case, output in zip(cases, await asyncio.gather(*tasks)):
                     actual = [
                         column_info.id
-                        for column_info in output["retrieved_column_infos"]
+                        for column_info, _score in output["retrieved_column_infos"]
                     ]
                     score = score_case(case["gold_columns"], actual)
                     if score["recall"] is not None:
