@@ -98,6 +98,21 @@ class ESConfig:
 
 
 @dataclass
+class RerankerConfig:
+    """TEI reranker 服务配置
+
+    cross-encoder 服务是可选依赖：不可用时 rerank 节点跳过重排，
+    沿用向量召回分数顺序，不影响问数链路
+    """
+
+    host: str
+    port: int
+    # 单次 /rerank 请求超时。max_attempts 次尝试加退避必须落在 rerank 阶段预算内
+    timeout: float
+    max_attempts: int
+
+
+@dataclass
 class LLMConfig:
     """大模型调用配置
 
@@ -118,17 +133,23 @@ class LLMConfig:
 class RequestBudgetConfig:
     """一次请求的时间预算，单位秒
 
-    阶段预算之和不超过 total：召回 10 + 过滤 8 + SQL 12 = 30。
+    阶段预算之和不超过 total：召回 10 + 重排 4 + 过滤 8 + SQL 12 = 34。
     数值来自对阶段耗时的观测，改了模型或检索参数后要重新看日志。
     """
 
     total: float
     recall: float
+    rerank: float
     filter: float
     sql: float
 
     def stage_budgets(self) -> dict[str, float]:
-        return {"recall": self.recall, "filter": self.filter, "sql": self.sql}
+        return {
+            "recall": self.recall,
+            "rerank": self.rerank,
+            "filter": self.filter,
+            "sql": self.sql,
+        }
 
 
 @dataclass
@@ -167,13 +188,28 @@ class ValueRecallConfig:
 
 
 @dataclass
+class RerankConfig:
+    """cross-encoder 重排参数
+
+    - input_limit：送给 reranker 的候选上限，超过时按「取值命中优先、
+      其余按向量分数降序」截取
+    - top_n：重排后保留的语义候选字段数。结构必需字段（主外键、指标依赖、
+      measure 和时间列）不参与裁剪
+    """
+
+    input_limit: int
+    top_n: int
+
+
+@dataclass
 class RecallConfig:
-    """四路召回各自的检索参数"""
+    """四路召回各自的检索参数，以及召回后的重排参数"""
 
     column: RecallChannelConfig
     metric: RecallChannelConfig
     table: RecallChannelConfig
     value: ValueRecallConfig
+    rerank: RerankConfig
 
 
 @dataclass
@@ -188,6 +224,7 @@ class AppConfig:
     db_dw: DBConfig
     qdrant: QdrantConfig
     embedding: EmbeddingConfig
+    reranker: RerankerConfig
     es: ESConfig
     llm: LLMConfig
     recall: RecallConfig

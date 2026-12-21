@@ -23,6 +23,7 @@ from app.clients.mysql_client_manager import (
     meta_mysql_client_manager,
 )
 from app.clients.qdrant_client_manager import qdrant_client_manager
+from app.clients.reranker_client_manager import reranker_client_manager
 from app.core.context import request_id_ctx_var
 from app.core.log import logger
 from app.core.model_identity import current_model_slug, probe_dimension
@@ -84,6 +85,8 @@ async def _probe_dependencies() -> bool:
         "Qdrant", lambda: qdrant_client_manager.client.get_collections()
     )
     await _probe_optional("ES", lambda: es_client_manager.client.ping())
+    # reranker 是可选依赖：模型 warmup 未完成或容器没起时，rerank 节点会跳过
+    await _probe_optional("Reranker", lambda: reranker_client_manager.client.ping())
     return qdrant_ok
 
 
@@ -131,6 +134,7 @@ async def lifespan(app: FastAPI):
     # 启动阶段：先建立各类外部服务客户端，后续依赖函数会从 manager 中取已初始化对象
     qdrant_client_manager.init()
     es_client_manager.init()
+    reranker_client_manager.init()
     meta_mysql_client_manager.init()
     dw_mysql_client_manager.init()
 
@@ -152,5 +156,6 @@ async def lifespan(app: FastAPI):
     # 关闭阶段：按应用级资源统一释放连接，避免进程退出前留下未关闭的网络连接
     await qdrant_client_manager.close()
     await es_client_manager.close()
+    await reranker_client_manager.close()
     await meta_mysql_client_manager.close()
     await dw_mysql_client_manager.close()

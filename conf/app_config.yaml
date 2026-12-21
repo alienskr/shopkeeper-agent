@@ -43,6 +43,14 @@ embedding:
   # bge-large-zh 在 CPU 冷启动加上首次拉镜像，30 秒不够
   startup_timeout: ${oc.env:EMBEDDING_STARTUP_TIMEOUT,90}
 
+# cross-encoder 重排服务。可选依赖，不可用时跳过重排沿用向量召回分数顺序。
+# 单次请求超时 1.5 秒、最多 2 次尝试，最坏约 3.2 秒，落在 rerank 阶段预算内
+reranker:
+  host: localhost
+  port: 8082
+  timeout: 1.5
+  max_attempts: 2
+
 es:
   host: localhost
   port: 9200
@@ -65,11 +73,12 @@ llm:
   max_retries: 1
 
 # 一次问数请求的时间预算，单位秒
-# 阶段预算之和不超过 total：召回 10 + 过滤 8 + SQL 12 = 30
+# 阶段预算之和不超过 total：召回 10 + 重排 4 + 过滤 8 + SQL 12 = 34
 # 数值来自阶段耗时观测，换模型或改检索参数后要重新看日志
 request_budget:
-  total: 30
+  total: 34
   recall: 10
+  rerank: 4
   filter: 8
   sql: 12
 
@@ -107,3 +116,8 @@ recall:
   value:
     relative_threshold: 0.8
     limit: 50
+  # cross-encoder 重排：在 filter_table 之前先把语义候选压缩到 top_n。
+  # input_limit 控制单次 /rerank 的文本总量，超过时按召回分数截取
+  rerank:
+    input_limit: 60
+    top_n: 30

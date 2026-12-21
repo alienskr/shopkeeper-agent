@@ -75,6 +75,37 @@ services:
       retries: 9
       start_period: ${EMBEDDING_STARTUP_TIMEOUT:-90}s
 
+  reranker:
+    # 第 22 项：cross-encoder 重排。和 embedding 共用同一个 TEI 镜像，
+    # 通过 /rerank 给候选字段打分，在 filter_table 之前压缩候选池
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8
+    platform: linux/amd64
+    container_name: reranker
+    restart: unless-stopped
+    ports:
+      - "8082:80"
+    environment:
+      MODEL_ID: /models/bge-reranker-base
+      MAX_CONCURRENT_REQUESTS: "8"
+      # TEI 单次请求最多 32 条文本，超过返回 413；客户端按同样大小分批
+      MAX_CLIENT_BATCH_SIZE: "32"
+      MAX_BATCH_TOKENS: "16384"
+    volumes:
+      - ./reranker/bge-reranker-base:/models/bge-reranker-base
+    healthcheck:
+      # 发真实 /rerank 请求：端口通不等于模型已加载完。
+      # start_period 和 EMBEDDING 一样通过环境变量配置，默认 90 秒
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS --max-time 4 -X POST http://localhost:80/rerank
+          -H 'Content-Type: application/json'
+          -d '{"query":"ready","texts":["ready"]}' > /dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 9
+      start_period: ${RERANKER_STARTUP_TIMEOUT:-90}s
+
 volumes:
   mysql_data:
   es_data:

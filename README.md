@@ -192,15 +192,16 @@ llm:
 
 如需使用其他兼容 OpenAI API 的模型平台，修改 [conf/app_config.yaml](conf/app_config.yaml) 中的 `model_name` 和 `base_url`。
 
-### 5. 准备 Embedding 模型
+### 5. 准备 Embedding 和 Reranker 模型
 
-项目通过 `TEI` 加载 `BAAI/bge-large-zh-v1.5`。模型文件体积较大，无法再仓库中进行提交，需要先下载到 Docker 挂载目录：
+项目通过 `TEI` 加载 `BAAI/bge-large-zh-v1.5` 做向量化，加载 `BAAI/bge-reranker-base` 做候选字段重排。模型文件体积较大，无法在仓库中提交，需要先下载到 Docker 挂载目录：
 
 ```bash
 uv run hf download BAAI/bge-large-zh-v1.5 --local-dir docker/embedding/bge-large-zh-v1.5
+uv run hf download BAAI/bge-reranker-base --local-dir docker/reranker/bge-reranker-base
 ```
 
-如果手动下载，请解压到：`docker/embedding/bge-large-zh-v1.5`路径下。
+如果手动下载，请分别解压到：`docker/embedding/bge-large-zh-v1.5` 和 `docker/reranker/bge-reranker-base` 路径下。
 
 ### 6. 启动 Docker 基础服务
 
@@ -217,6 +218,7 @@ docker compose -f docker/docker-compose.yaml up -d
 | Kibana        | `5601` |
 | Qdrant        | `6333` |
 | Embedding     | `8081` |
+| Reranker      | `8082` |
 
 > `docker/mysql/meta.sql` 和 `docker/mysql/dw.sql` 会在 MySQL 容器首次启动时自动初始化元数据库和教学数仓。
 

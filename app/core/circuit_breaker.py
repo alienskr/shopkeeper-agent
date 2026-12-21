@@ -79,9 +79,7 @@ class CircuitBreaker:
         if self.probe_in_flight:
             self.probe_in_flight = False
             self.open_until = time.monotonic() + self.cooldown
-            logger.warning(
-                f"{self.name} 试探失败，继续熔断 {self.cooldown:.0f} 秒"
-            )
+            logger.warning(f"{self.name} 试探失败，继续熔断 {self.cooldown:.0f} 秒")
             return
 
         # 冷却期内 allow() 已经挡住调用，这里只是防御性返回
@@ -93,12 +91,12 @@ class CircuitBreaker:
             self.failures = 0
             self.open_until = time.monotonic() + self.cooldown
             logger.warning(
-                f"{self.name} 连续失败 {self.threshold} 次，"
-                f"熔断 {self.cooldown:.0f} 秒"
+                f"{self.name} 连续失败 {self.threshold} 次，熔断 {self.cooldown:.0f} 秒"
             )
 
 
-# 进程级单例。两个都是可降级依赖：MySQL / TEI 缺了服务直接起不来，
-# 不存在运行期「跳过」这个选项，不需要熔断
+# 进程级单例。三个都是可降级依赖：MySQL / TEI Embedding 缺了服务直接起不来，
+# 不存在运行期「跳过」这个选项，不需要熔断；reranker 不可用时跳过重排即可
 qdrant_breaker = CircuitBreaker("Qdrant")
 es_breaker = CircuitBreaker("ES")
+reranker_breaker = CircuitBreaker("Reranker")

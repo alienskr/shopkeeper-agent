@@ -74,6 +74,7 @@ def build_runtime(column_threshold: float, column_limit: int) -> types.SimpleNam
         metric=base.metric,
         table=base.table,
         value=base.value,
+        rerank=base.rerank,
     )
     return types.SimpleNamespace(
         # writer 只接收进度事件，这里不需要，吞掉

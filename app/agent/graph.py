@@ -26,6 +26,7 @@ from app.agent.nodes.recall_metric import recall_metric
 from app.agent.nodes.recall_table import recall_table
 from app.agent.nodes.recall_value import recall_value
 from app.agent.nodes.reconcile_metric_columns import reconcile_metric_columns_node
+from app.agent.nodes.rerank_columns import rerank_columns
 from app.agent.nodes.run_sql import run_sql
 from app.agent.nodes.validate_sql import validate_sql
 from app.agent.state import DataAgentState, new_agent_state
@@ -54,6 +55,7 @@ graph_builder.add_node("recall_column", recall_column)
 graph_builder.add_node("recall_value", recall_value)
 graph_builder.add_node("recall_metric", recall_metric)
 graph_builder.add_node("merge_retrieved_info", merge_retrieved_info)
+graph_builder.add_node("rerank_columns", rerank_columns)
 graph_builder.add_node("filter_metric", filter_metric)
 graph_builder.add_node("filter_table", filter_table)
 graph_builder.add_node("add_extra_context", add_extra_context)
@@ -80,9 +82,10 @@ graph_builder.add_edge(
     ["recall_column", "recall_value", "recall_metric"], "merge_retrieved_info"
 )
 
-# 合并后的候选信息继续拆成表过滤和指标过滤两条线
-graph_builder.add_edge("merge_retrieved_info", "filter_table")
-graph_builder.add_edge("merge_retrieved_info", "filter_metric")
+# 合并后的候选信息先经 cross-encoder 重排压缩字段候选，再拆成表过滤和指标过滤
+graph_builder.add_edge("merge_retrieved_info", "rerank_columns")
+graph_builder.add_edge("rerank_columns", "filter_table")
+graph_builder.add_edge("rerank_columns", "filter_metric")
 
 # 表和指标都过滤完成后，统一补充生成 SQL 所需的上下文
 graph_builder.add_edge("filter_table", "add_extra_context")

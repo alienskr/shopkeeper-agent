@@ -81,6 +81,23 @@ def log_merged(columns: Iterable[str], tables: Iterable[str]) -> None:
     )
 
 
+def log_rerank(
+    before: int, after: int, skipped: str = "", elapsed: float = 0.0
+) -> None:
+    """记录一次 cross-encoder 重排的输入和输出规模
+
+    skipped 非空表示本次没有调用 reranker：
+    - small_pool：候选数不超过 top_n，无需裁剪
+    - budget：rerank 阶段预算不足
+    - error：服务不可用或返回非法，已回退到召回分数顺序
+    重排耗时和前面 log_stage 的口径一致，用来回看 rerank 阶段预算是否合理。
+    """
+    logger.info(
+        f"[rerank] before={before} after={after} "
+        f"skipped={skipped or '-'} elapsed={elapsed:.2f}s"
+    )
+
+
 def log_exec(row_count: int) -> None:
     """记录执行返回的行数
 

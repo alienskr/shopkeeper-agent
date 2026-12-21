@@ -60,6 +60,8 @@ Thumbs.db
 
 # Local TEI embedding model files (large)
 docker/embedding/
+# Local TEI reranker model files (large)
+docker/reranker/
 
 # 评测运行产物（每次跑都会变，不入库；基线报告手工留存时单独放）
 eval/report.json
