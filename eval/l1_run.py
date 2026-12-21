@@ -87,6 +87,7 @@ async def run_case(
     column_repository: ColumnQdrantRepository,
     metric_repository: MetricQdrantRepository,
     value_repository: ValueESRepository,
+    value_relative_threshold: float,
 ) -> dict:
     """执行一条用例，返回是否命中以及实际召回结果
 
@@ -95,9 +96,12 @@ async def run_case(
     """
     try:
         if case.kind == "value":
-            # ES 全文检索直接吃关键词，不需要 embedding
+            # ES 全文检索直接吃关键词，不需要 embedding；
+            # threshold 对向量召回的绝对阈值，取值侧用相对 top_score 的阈值
             result = await value_repository.search(
-                case.query, score_threshold=threshold, limit=limit
+                case.query,
+                relative_threshold=value_relative_threshold,
+                limit=limit,
             )
             actual_ids = [value_info.column_id for value_info, _score in result]
         else:
@@ -151,6 +155,7 @@ async def collect_records(
     limit: int,
     include_samples: bool,
     verbose: bool = False,
+    value_relative_threshold: float | None = None,
 ) -> list[dict]:
     """跑用例并返回逐条记录
 
@@ -158,6 +163,8 @@ async def collect_records(
     CLI 需要的是可读输出。两边共用这一份执行逻辑，口径不会分叉。
     """
     meta_config = load_meta_config(CONFIG_PATH)
+    if value_relative_threshold is None:
+        value_relative_threshold = app_config.recall.value.relative_threshold
 
     qdrant_client_manager.init()
     embedding_client_manager.init()
@@ -200,6 +207,7 @@ async def collect_records(
                 column_repository,
                 metric_repository,
                 value_repository,
+                value_relative_threshold,
             )
             records.append({**case.__dict__, **result})
     finally:
@@ -259,8 +267,14 @@ async def main() -> None:
     parser.add_argument(
         "--kind", choices=["column", "metric", "value"], help="只跑某一类"
     )
-    parser.add_argument("--threshold", type=float, default=0.6, help="检索阈值")
+    parser.add_argument("--threshold", type=float, default=0.6, help="向量检索阈值")
     parser.add_argument("--limit", type=int, default=20, help="每个关键词返回条数")
+    parser.add_argument(
+        "--value-relative-threshold",
+        type=float,
+        default=None,
+        help="取值召回的相对阈值，默认读 recall.value.relative_threshold",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="打印全部用例")
     parser.add_argument(
         "--no-samples", action="store_true", help="跳过取值用例（不连数仓）"
@@ -277,6 +291,7 @@ async def main() -> None:
         limit=args.limit,
         include_samples=not args.no_samples,
         verbose=args.verbose,
+        value_relative_threshold=args.value_relative_threshold,
     )
     if not records:
         print("没有生成任何用例，检查配置路径和 --kind 参数")

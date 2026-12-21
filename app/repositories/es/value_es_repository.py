@@ -207,13 +207,15 @@ class ValueESRepository:
             await self.client.bulk(operations=operations)
 
     async def search(
-        self, keyword: str, score_threshold: float, limit: int
+        self, keyword: str, relative_threshold: float, limit: int
     ) -> list[tuple[ValueInfo, float]]:
         """按关键词全文检索字段取值，返回 (实体, BM25 分数)
 
-        score_threshold 和 limit 不给默认值，由调用方按 conf 传入。
-        ES 这里的分数是 BM25，和 Qdrant 的余弦相似度不是一个量纲，
-        同一个 0.6 在两边的严格程度完全不同，不能共用一套数。
+        relative_threshold 和 limit 不给默认值，由调用方按 conf 传入。
+        ES 这里的分数是 BM25，和 Qdrant 的余弦相似度不是一个量纲，而且
+        没有固定上下界：同一个绝对阈值在索引很小时可能全量命中，语料涨上来
+        后又会误杀高频词。所以这里不用 min_score，改为取回 top limit 后
+        保留 score >= relative_threshold × top_score 的命中。
 
         熔断打开时直接抛 CircuitOpenError，不发起请求。ES 挂掉时每个关键词
         都去重试一遍，会把恢复窗口挤掉。
@@ -226,8 +228,6 @@ class ValueESRepository:
                 # value 字段启用了 IK 分词，match 查询可以处理中文短语和枚举值匹配
                 query={"match": {"value": keyword}},
                 size=limit,
-                # 过滤掉相关度过低的命中，避免把明显无关的取值带入后续上下文
-                min_score=score_threshold,
             )
         except Exception as exc:
             if _is_unhealthy(exc):
@@ -236,9 +236,17 @@ class ValueESRepository:
                 es_breaker.record_success()
             raise
         es_breaker.record_success()
+
+        hits = resp["hits"]["hits"]
+        if not hits:
+            return []
+        # ES 按 _score 降序返回，第一条就是本次查询的最高分
+        top_score = float(hits[0]["_score"])
+        cutoff = top_score * relative_threshold
         # ES 文档 _source 中保存的是 ValueInfo 的字段结构；分数单独作为元组返回，
         # 不写进实体，避免后续 asdict 序列化时进入 _source
         return [
             (ValueInfo(**hit["_source"]), float(hit["_score"]))
-            for hit in resp["hits"]["hits"]
+            for hit in hits
+            if float(hit["_score"]) >= cutoff
         ]

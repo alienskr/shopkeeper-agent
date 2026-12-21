@@ -151,13 +151,29 @@ class RecallChannelConfig:
 
 
 @dataclass
+class ValueRecallConfig:
+    """ES 取值召回的检索参数
+
+    BM25 分数没有固定上下界，随索引规模、词频和文档长度漂移：同一个 0.6
+    在索引很小时可能全部命中，在语料变大后可能过滤掉大半。所以这里不用
+    绝对阈值，改为相对 top1 的比例：
+
+    - relative_threshold：保留 score >= relative_threshold × top_score 的命中
+    - limit：先取回的候选条数，也是过滤后的上限
+    """
+
+    relative_threshold: float
+    limit: int
+
+
+@dataclass
 class RecallConfig:
     """四路召回各自的检索参数"""
 
     column: RecallChannelConfig
     metric: RecallChannelConfig
     table: RecallChannelConfig
-    value: RecallChannelConfig
+    value: ValueRecallConfig
 
 
 @dataclass

@@ -62,8 +62,8 @@ async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]
         # 通用关键词和字段值扩展词一起检索 ES，尽量提高真实取值召回率
         all_keywords = set(keywords + result)
 
-        # ES 的分数是 BM25，和 Qdrant 的余弦相似度不是一个量纲。
-        # 同一个 0.6 在两边严格程度完全不同，所以必须独立配置。
+        # ES 的分数是 BM25，没有固定上下界，用相对 top_score 的比例过滤：
+        # 同一阈值在索引规模和词频变化时严格程度不同，不能沿用 Qdrant 的绝对阈值
         recall_config = runtime.context.get("recall_config") or app_config.recall
         value_recall_config = recall_config.value
 
@@ -79,7 +79,7 @@ async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]
                 tuple[ValueInfo, float]
             ] = await value_es_repository.search(
                 keyword,
-                score_threshold=value_recall_config.score_threshold,
+                relative_threshold=value_recall_config.relative_threshold,
                 limit=value_recall_config.limit,
             )
             for current_value_info, score in current_value_infos:

@@ -101,8 +101,9 @@ recall:
   table:
     score_threshold: 0.3
     limit: 10
-  # ES 的分数是 BM25，和余弦相似度不可比。这个值还没有扫过，
-  # 需要在 L2 里单独做一次取值召回扫描才能定。
+  # ES 的 BM25 分数没有上下界，随索引规模、词频和文档长度漂移，不能用绝对阈值。
+  # 改用相对阈值：先取回 top 50，再保留 score >= top_score × 0.8 的命中。
+  # 相对阈值不受语料规模影响，只要求结果和本次最佳结果足够接近。
   value:
-    score_threshold: 0.6
-    limit: 20
+    relative_threshold: 0.8
+    limit: 50
