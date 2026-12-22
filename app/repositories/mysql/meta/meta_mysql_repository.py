@@ -114,6 +114,14 @@ class MetaMySQLRepository:
         else:
             return None
 
+    async def get_column_infos_by_ids(self, ids: list[str]) -> list[ColumnInfo]:
+        """按字段 id 批量查询，合并阶段补齐指标依赖和取值命中字段时避免 N+1"""
+        if not ids:
+            return []
+        stmt = select(ColumnInfoMySQL).where(ColumnInfoMySQL.id.in_(ids))
+        result = await self.session.scalars(stmt)
+        return [ColumnInfoMapper.to_entity(model) for model in result.all()]
+
     async def get_table_info_by_id(self, id: str) -> TableInfo | None:
         """按表 id 查询表元数据，最终组装成提示词里的表结构信息"""
 
@@ -122,6 +130,14 @@ class MetaMySQLRepository:
             return TableInfoMapper.to_entity(table_info)
         else:
             return None
+
+    async def get_table_infos_by_ids(self, table_ids: list[str]) -> list[TableInfo]:
+        """按表 id 批量查询表元数据，避免合并阶段每张候选表查一次库"""
+        if not table_ids:
+            return []
+        stmt = select(TableInfoMySQL).where(TableInfoMySQL.id.in_(table_ids))
+        result = await self.session.scalars(stmt)
+        return [TableInfoMapper.to_entity(model) for model in result.all()]
 
     async def get_key_columns_by_table_id(self, table_id: str) -> list[ColumnInfo]:
         """查询指定表的主外键字段，避免 Join 关键字段被向量召回漏掉"""
@@ -132,6 +148,19 @@ class MetaMySQLRepository:
         # 和 get_column_info_by_id() 保持一致的返回值形态
         stmt = select(ColumnInfoMySQL).where(
             ColumnInfoMySQL.table_id == table_id,
+            ColumnInfoMySQL.role.in_(("primary_key", "foreign_key")),
+        )
+        result = await self.session.scalars(stmt)
+        return [ColumnInfoMapper.to_entity(model) for model in result.all()]
+
+    async def get_key_columns_by_table_ids(
+        self, table_ids: list[str]
+    ) -> list[ColumnInfo]:
+        """按表范围批量查询主外键字段，避免每张候选表一次数据库往返"""
+        if not table_ids:
+            return []
+        stmt = select(ColumnInfoMySQL).where(
+            ColumnInfoMySQL.table_id.in_(table_ids),
             ColumnInfoMySQL.role.in_(("primary_key", "foreign_key")),
         )
         result = await self.session.scalars(stmt)

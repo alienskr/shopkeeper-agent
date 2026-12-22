@@ -71,18 +71,40 @@ async def merge_retrieved_info(
                 )
                 column_scores[retrieved_column_info.id] = score
 
-        # 2. 补齐指标依赖字段
+        # 2. 收集指标依赖和字段取值命中里尚未出现在候选 map 中的字段 id，
+        # 一次性从 Meta MySQL 查回，避免逐字段查询造成 N+1。
+        missing_column_ids: list[str] = []
+        for retrieved_metric_info, _metric_score in retrieved_metric_infos:
+            for relevant_column in retrieved_metric_info.relevant_columns:
+                if (
+                    relevant_column not in retrieved_column_infos_map
+                    and relevant_column not in missing_column_ids
+                ):
+                    missing_column_ids.append(relevant_column)
+        for retrieved_value_info, _value_score in retrieved_value_infos:
+            column_id = retrieved_value_info.column_id
+            if (
+                column_id not in retrieved_column_infos_map
+                and column_id not in missing_column_ids
+            ):
+                missing_column_ids.append(column_id)
+
+        extra_column_infos = await meta_mysql_repository.get_column_infos_by_ids(
+            missing_column_ids
+        )
+        extra_column_infos_map = {
+            column_info.id: column_info for column_info in extra_column_infos
+        }
+
+        # 2.1 补齐指标依赖字段
         # 指标告诉模型“怎么算”，但生成 SQL 还需要知道指标依赖哪些真实字段。
         # 如果相关字段没有被字段召回命中，就从 Meta MySQL 里按 id 查出来补进上下文。
         for retrieved_metric_info, _metric_score in retrieved_metric_infos:
             for relevant_column in retrieved_metric_info.relevant_columns:
                 if relevant_column not in retrieved_column_infos_map:
-                    # 仓库签名是 ColumnInfo | None：配置里写了不存在的字段、
-                    # 或索引和元数据不同步时会拿到 None。这里跳过并告警，
-                    # 不能把 None 塞进 map，否则后面 table_id / examples 上会 AttributeError。
-                    column_info: (
-                        ColumnInfo | None
-                    ) = await meta_mysql_repository.get_column_info_by_id(
+                    # 配置里写了不存在的字段、或索引和元数据不同步时拿不到实体。
+                    # 这里跳过并告警，不能把 None 塞进 map，否则后面 table_id / examples 上会 AttributeError。
+                    column_info: ColumnInfo | None = extra_column_infos_map.get(
                         relevant_column
                     )
                     if column_info is None:
@@ -107,9 +129,9 @@ async def merge_retrieved_info(
             if column_id not in retrieved_column_infos_map:
                 # 同上：ES 里的 column_id 在元数据库中不存在时跳过，
                 # 不能让 None 进入后续的 .examples 访问。
-                value_column_info: (
-                    ColumnInfo | None
-                ) = await meta_mysql_repository.get_column_info_by_id(column_id)
+                value_column_info: ColumnInfo | None = extra_column_infos_map.get(
+                    column_id
+                )
                 if value_column_info is None:
                     logger.warning(
                         f"字段取值命中的 column_id={column_id} 在元数据库中不存在，已跳过"
@@ -146,16 +168,20 @@ async def merge_retrieved_info(
         # 5. 补齐主外键字段
         # 主外键通常不会出现在用户问题里，单靠向量召回容易漏掉；
         # 但多表查询的 Join 路径必须依赖它们，所以每张候选表都要兜底补齐。
-        for table_id in table_to_columns_map.keys():
-            key_columns: list[
-                ColumnInfo
-            ] = await meta_mysql_repository.get_key_columns_by_table_id(table_id)
-            column_ids = [
-                column_info.id for column_info in table_to_columns_map[table_id]
-            ]
+        key_columns_by_table: dict[str, list[ColumnInfo]] = {}
+        if table_to_columns_map:
+            key_columns = await meta_mysql_repository.get_key_columns_by_table_ids(
+                list(table_to_columns_map.keys())
+            )
             for key_column in key_columns:
+                key_columns_by_table.setdefault(key_column.table_id, []).append(
+                    key_column
+                )
+        for table_id, column_infos in table_to_columns_map.items():
+            column_ids = {column_info.id for column_info in column_infos}
+            for key_column in key_columns_by_table.get(table_id, []):
                 if key_column.id not in column_ids:
-                    table_to_columns_map[table_id].append(key_column)
+                    column_infos.append(key_column)
 
         # 5.5 确定性补齐 measure 和时间列（第 26 项档 1）
         # 召回单向推进，漏掉的字段后面没人回头发现。这两类字段数量可控、
@@ -196,14 +222,18 @@ async def merge_retrieved_info(
         # 6. 生成表结构上下文
         # 数据库实体里可能包含入库和索引用字段，传给模型前只保留必要信息，
         # 让后续过滤和 SQL 生成节点面对的是更稳定的 TableInfoState 结构。
+        table_ids = list(table_to_columns_map.keys())
+        table_infos_by_id = {
+            table_info.id: table_info
+            for table_info in await meta_mysql_repository.get_table_infos_by_ids(
+                table_ids
+            )
+        }
         table_infos: list[TableInfoState] = []
         for table_id, column_infos in table_to_columns_map.items():
-            # 仓库签名同样是 TableInfo | None。表已经从元数据库删掉但字段还残留时，
-            # 这里拿到 None，下面 table_info.name 就会炸。跳过并告警，
+            # 表已经从元数据库删掉但字段还残留时拿不到实体，跳过并告警，
             # 让其它表的上下文继续走，不因为一张脏表丢掉整次召回。
-            table_info: (
-                TableInfo | None
-            ) = await meta_mysql_repository.get_table_info_by_id(table_id)
+            table_info: TableInfo | None = table_infos_by_id.get(table_id)
             if table_info is None:
                 logger.warning(f"表 {table_id} 在元数据库中不存在，其字段上下文已跳过")
                 continue
