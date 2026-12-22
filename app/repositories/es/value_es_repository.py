@@ -207,7 +207,12 @@ class ValueESRepository:
             await self.client.bulk(operations=operations)
 
     async def search(
-        self, keyword: str, relative_threshold: float, limit: int
+        self,
+        keyword: str,
+        relative_threshold: float,
+        limit: int,
+        *,
+        column_ids: list[str] | None = None,
     ) -> list[tuple[ValueInfo, float]]:
         """按关键词全文检索字段取值，返回 (实体, BM25 分数)
 
@@ -217,16 +222,29 @@ class ValueESRepository:
         后又会误杀高频词。所以这里不用 min_score，改为取回 top limit 后
         保留 score >= relative_threshold × top_score 的命中。
 
+        column_ids 非空时只在指定字段的取值里检索，减少无关字段的取值噪声；
+        为 None 或空列表时保持全索引检索。
+
         熔断打开时直接抛 CircuitOpenError，不发起请求。ES 挂掉时每个关键词
         都去重试一遍，会把恢复窗口挤掉。
         """
+
+        match_query: dict[str, Any] = {"match": {"value": keyword}}
+        query: dict[str, Any] = match_query
+        if column_ids:
+            query = {
+                "bool": {
+                    "must": [match_query],
+                    "filter": [{"terms": {"column_id": list(column_ids)}}],
+                }
+            }
 
         es_breaker.guard()
         try:
             resp = await self.client.search(
                 index=self.index_name,
                 # value 字段启用了 IK 分词，match 查询可以处理中文短语和枚举值匹配
-                query={"match": {"value": keyword}},
+                query=query,
                 size=limit,
             )
         except Exception as exc:
