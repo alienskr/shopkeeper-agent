@@ -172,6 +172,20 @@ class RecallChannelConfig:
 
 
 @dataclass
+class TableRecallConfig:
+    """表级路由配置
+
+    priority_weight 是每一点表 priority 加到余弦相似度上的权重：
+    有效分数 = 原始分数 + priority × priority_weight。热点表可以凭优先级
+    拉回阈值附近的候选，并排在同等原始分数的表之前。
+    """
+
+    score_threshold: float
+    limit: int
+    priority_weight: float
+
+
+@dataclass
 class ValueRecallConfig:
     """ES 取值召回的检索参数
 
@@ -207,7 +221,7 @@ class RecallConfig:
 
     column: RecallChannelConfig
     metric: RecallChannelConfig
-    table: RecallChannelConfig
+    table: TableRecallConfig
     value: ValueRecallConfig
     rerank: RerankConfig
 

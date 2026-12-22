@@ -25,6 +25,7 @@ class TableInfoMapper:
             role=table_info_mysql.role or "",
             domain=table_info_mysql.domain or "",
             description=table_info_mysql.description or "",
+            priority=table_info_mysql.priority or 0,
         )
 
     @staticmethod
@@ -40,4 +41,5 @@ class TableInfoMapper:
             role=table_info.role,
             domain=table_info.domain,
             description=table_info.description,
+            priority=table_info.priority,
         )

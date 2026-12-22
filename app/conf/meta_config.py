@@ -29,6 +29,7 @@ class TableConfig:
     """
     单张表及其字段列表的同步配置
     一张表下面会继续声明需要纳入知识库的字段列表
+    priority 是表级热点优先级，供表级向量路由加权，默认 0
     """
 
     name: str
@@ -36,6 +37,7 @@ class TableConfig:
     domain: str
     description: str
     columns: list[ColumnConfig]
+    priority: int = 0
 
 
 @dataclass

@@ -110,6 +110,8 @@ recall:
   table:
     score_threshold: 0.3
     limit: 10
+    # 有效分数 = 原始余弦相似度 + 表 priority × priority_weight
+    priority_weight: 0.05
   # ES 的 BM25 分数没有上下界，随索引规模、词频和文档长度漂移，不能用绝对阈值。
   # 改用相对阈值：先取回 top 50，再保留 score >= top_score × 0.8 的命中。
   # 相对阈值不受语料规模影响，只要求结果和本次最佳结果足够接近。

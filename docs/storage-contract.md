@@ -53,7 +53,7 @@ payload = build_payload(               # 附加构建元数据
 
 从 payload 还原实体前必须调用 `strip_payload_meta()`。直接把 payload 展开给 `ColumnInfo(**payload)` 会因为这些字段报未知参数。
 
-`domain`（业务域）是 `TableInfo` 和 `MetricInfo` 的实体字段，写入 MySQL 权威源，同时随 `asdict` 进入指标向量点和表向量点的 payload，并在两个集合上建 KEYWORD 索引，供按业务域过滤。
+`domain`（业务域）是 `TableInfo` 和 `MetricInfo` 的实体字段，写入 MySQL 权威源，同时随 `asdict` 进入指标向量点和表向量点的 payload，并在两个集合上建 KEYWORD 索引，供按业务域过滤。`priority`（热点优先级）是 `TableInfo` 的实体字段，写入 MySQL 权威源并随 `asdict` 进入表向量点的 payload，供表级路由做优先级加权。
 
 ## ES `_source`
 

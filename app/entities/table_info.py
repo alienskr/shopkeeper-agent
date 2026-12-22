@@ -18,3 +18,5 @@ class TableInfo:
     # 业务域：交易域 / 商品域 / 用户域 / 公共域
     domain: str
     description: str
+    # 热点优先级，越大越优先，用于表级路由加权
+    priority: int = 0

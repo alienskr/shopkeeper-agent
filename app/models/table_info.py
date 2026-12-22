@@ -4,7 +4,7 @@
 负责定义元数据库中表元数据表的结构，保存纳入知识库的表名、角色和说明
 """
 
-from sqlalchemy import String, Text
+from sqlalchemy import Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -22,3 +22,10 @@ class TableInfoMySQL(Base):
     role: Mapped[str | None] = mapped_column(String(32), comment="表类型(fact/dim)")
     domain: Mapped[str | None] = mapped_column(String(32), comment="业务域")
     description: Mapped[str | None] = mapped_column(Text, comment="表描述")
+    priority: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+        comment="热点优先级，越大越优先",
+    )

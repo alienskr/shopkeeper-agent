@@ -90,6 +90,7 @@ tables:
     role: dim
     domain: 公共域
     description: 时间维度表，用于多时间粒度分析。
+    priority: 1
     columns:
       - name: date_id
         role: primary_key
@@ -125,6 +126,7 @@ tables:
     role: fact
     domain: 交易域
     description: 订单事实表，记录订单数量和金额等核心指标。
+    priority: 2
     columns:
       - name: order_id
         role: primary_key

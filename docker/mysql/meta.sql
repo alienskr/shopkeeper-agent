@@ -11,7 +11,8 @@ CREATE TABLE table_info
     name        VARCHAR(128) NOT NULL COMMENT '表名称',
     role        VARCHAR(32) NOT NULL COMMENT '表类型(fact/dim)',
     domain      VARCHAR(32) NOT NULL COMMENT '业务域(交易域/商品域/用户域/公共域)',
-    description TEXT NOT NULL COMMENT '表描述'
+    description TEXT NOT NULL COMMENT '表描述',
+    priority    INT NOT NULL DEFAULT 0 COMMENT '热点优先级，越大越优先'
 );
 
 

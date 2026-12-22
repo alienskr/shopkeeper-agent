@@ -8,6 +8,7 @@
 改用表级向量库（表名 + 描述 + 业务域）先选表，后续 recall_column
 按候选表的 table_id 过滤字段检索范围。表级检索直接用抽取的关键词，
 不额外调 LLM 扩展，避免在字段召回前再增加一次 LLM 往返。
+表元数据的 priority 会按配置权重加到相似度上，热点表优先召回。
 """
 
 import time
@@ -42,7 +43,9 @@ async def recall_table(state: DataAgentState, runtime: Runtime[DataAgentContext]
         recall_config = runtime.context.get("recall_config") or app_config.recall
         table_recall_config = recall_config.table
 
-        # 同一张表可能被多个关键词命中（且有多个向量点），保留分数最高的一次
+        # 同一张表可能被多个关键词命中（且有多个向量点），保留分数最高的一次。
+        # Qdrant 侧不再按原始阈值提前裁剪，交给节点用优先级加权后的有效分数判断，
+        # 这样热点表可以在略低于阈值时被拉回候选。
         table_info_map: dict[str, tuple[TableInfo, float]] = {}
         for keyword in keywords:
             if deadline.remaining() <= 0.2:
@@ -53,15 +56,22 @@ async def recall_table(state: DataAgentState, runtime: Runtime[DataAgentContext]
                 tuple[TableInfo, float]
             ] = await table_qdrant_repository.search(
                 embedding,
-                score_threshold=table_recall_config.score_threshold,
+                # 余弦相似度下界，先取回候选再在节点里做加权阈值判断
+                score_threshold=-1.0,
                 limit=table_recall_config.limit,
             )
-            for table_info, score in current_table_infos:
+            for table_info, raw_score in current_table_infos:
+                effective_score = (
+                    raw_score
+                    + table_recall_config.priority_weight * table_info.priority
+                )
+                if effective_score < table_recall_config.score_threshold:
+                    continue
                 existing = table_info_map.get(table_info.id)
-                if existing is None or score > existing[1]:
-                    table_info_map[table_info.id] = (table_info, score)
+                if existing is None or effective_score > existing[1]:
+                    table_info_map[table_info.id] = (table_info, effective_score)
 
-        # 分数高的表排前面，后续按范围过滤或裁剪时顺序有依据
+        # 有效分数高的表排前面，后续按范围过滤或裁剪时顺序有依据
         retrieved_table_infos: list[tuple[TableInfo, float]] = sorted(
             table_info_map.values(), key=lambda item: item[1], reverse=True
         )

@@ -93,6 +93,17 @@ class MetaKnowledgeService:
         if missing:
             raise ValueError(f"以下对象未声明业务域 domain：{', '.join(missing)}")
 
+    @staticmethod
+    def _validate_priorities(meta_config: MetaConfig):
+        """热点优先级不能为负数：负数会让热点表在加权排序里被反向惩罚"""
+        invalid = [
+            f"表 {table.name}"
+            for table in (meta_config.tables or [])
+            if table.priority < 0
+        ]
+        if invalid:
+            raise ValueError(f"以下表的 priority 不能为负数：{', '.join(invalid)}")
+
     async def _save_tables_to_meta_db(
         self, meta_config: MetaConfig
     ) -> tuple[list[TableInfo], list[ColumnInfo]]:
@@ -110,6 +121,7 @@ class MetaKnowledgeService:
                 role=table.role,
                 domain=table.domain.strip(),
                 description=table.description,
+                priority=table.priority,
             )
             table_infos.append(table_info)
 
@@ -551,8 +563,8 @@ class MetaKnowledgeService:
             await self.meta_mysql_repository.delete_column_infos(removed_columns)
             await self.meta_mysql_repository.delete_table_infos(removed_tables)
             # 表级向量点按表 id 删除，字段向量点按 table_id 删除
-            stale_table_points = await self.table_qdrant_repository.fetch_scope_payloads(
-                removed_tables
+            stale_table_points = (
+                await self.table_qdrant_repository.fetch_scope_payloads(removed_tables)
             )
             if stale_table_points:
                 await self.table_qdrant_repository.delete_by_ids(
@@ -621,6 +633,7 @@ class MetaKnowledgeService:
 
         try:
             self._validate_domains(meta_config)
+            self._validate_priorities(meta_config)
             # 本次构建产生的字段信息。配置只写 metrics 不写 tables 时，
             # 这个列表会保持为空，后面从库里加载已有字段供指标校验使用。
             column_infos: list[ColumnInfo] = []

@@ -100,7 +100,8 @@ class DataAgentState(TypedDict):
     keywords: list[str]  # 抽取的关键词
     # 召回结果统一存 (实体, 分数) 元组。分数是 Qdrant 余弦相似度或 ES BM25，
     # 只用于排序、截断和日志分析，不写进实体，避免随 asdict 进入 payload / _source。
-    # 各通道分数不是同一量纲，只在本通道内比较。
+    # 表召回分数包含 priority × priority_weight 的加成；各通道分数不是同一量纲，
+    # 只在本通道内比较。
     retrieved_table_infos: list[tuple[TableInfo, float]]
     retrieved_column_infos: list[tuple[ColumnInfo, float]]  # 检索到的字段信息
     retrieved_metric_infos: list[tuple[MetricInfo, float]]  # 检索到的指标信息
