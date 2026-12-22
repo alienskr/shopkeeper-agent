@@ -17,6 +17,7 @@ from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
 from app.agent.eval_trace import log_recall, log_stage
+from app.agent.recall_batch import embed_keywords
 from app.agent.recall_fallback import degraded_result
 from app.agent.state import DataAgentState
 from app.conf.app_config import app_config
@@ -43,15 +44,19 @@ async def recall_table(state: DataAgentState, runtime: Runtime[DataAgentContext]
         recall_config = runtime.context.get("recall_config") or app_config.recall
         table_recall_config = recall_config.table
 
+        # 关键词批量向量化，再逐向量检索表级向量库
+        keyword_embeddings = await embed_keywords(
+            embedding_client, list(keywords), deadline
+        )
+
         # 同一张表可能被多个关键词命中（且有多个向量点），保留分数最高的一次。
         # Qdrant 侧不再按原始阈值提前裁剪，交给节点用优先级加权后的有效分数判断，
         # 这样热点表可以在略低于阈值时被拉回候选。
         table_info_map: dict[str, tuple[TableInfo, float]] = {}
-        for keyword in keywords:
+        for _keyword, embedding in keyword_embeddings:
             if deadline.remaining() <= 0.2:
                 logger.warning("召回阶段预算不足，提前结束表级路由")
                 break
-            embedding = await embedding_client.aembed_query(keyword)
             current_table_infos: list[
                 tuple[TableInfo, float]
             ] = await table_qdrant_repository.search(

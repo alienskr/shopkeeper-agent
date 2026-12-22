@@ -15,6 +15,7 @@ from langgraph.runtime import Runtime
 from app.agent.context import DataAgentContext
 from app.agent.eval_trace import log_recall, log_stage
 from app.agent.llm import llm_diverse
+from app.agent.recall_batch import embed_keywords
 from app.agent.recall_fallback import degraded_result
 from app.agent.state import DataAgentState
 from app.conf.app_config import app_config
@@ -67,16 +68,19 @@ async def recall_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
         recall_config = runtime.context.get("recall_config") or app_config.recall
         metric_recall_config = recall_config.metric
 
+        # 指标库是向量集合，查询词先批量 Embedding 成 query vector
+        keyword_embeddings = await embed_keywords(
+            embedding_client, list(all_keywords), deadline
+        )
+
         # 用指标 id 做唯一键，避免多个关键词命中同一个指标时重复写入 state；
         # 同一指标被多次命中时保留分数最高的一次
         metric_info_map: dict[str, tuple[MetricInfo, float]] = {}
-        for keyword in all_keywords:
-            # 阶段预算不够一次 embedding + 检索时提前收尾，已召回的结果保留
+        for _keyword, embedding in keyword_embeddings:
+            # 阶段预算不够一次检索时提前收尾，已召回的结果保留
             if deadline.remaining() <= 0.2:
                 logger.warning("召回阶段预算不足，提前结束指标召回")
                 break
-            # 指标库是向量集合，查询词必须先 Embedding 成 query vector
-            embedding = await embedding_client.aembed_query(keyword)
             current_metric_infos: list[
                 tuple[MetricInfo, float]
             ] = await metric_qdrant_repository.search(

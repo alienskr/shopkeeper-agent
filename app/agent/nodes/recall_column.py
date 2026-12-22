@@ -16,6 +16,7 @@ from qdrant_client.http import models
 from app.agent.context import DataAgentContext
 from app.agent.eval_trace import log_recall, log_stage
 from app.agent.llm import llm_diverse
+from app.agent.recall_batch import embed_keywords
 from app.agent.recall_fallback import degraded_result
 from app.agent.state import DataAgentState
 from app.conf.app_config import app_config
@@ -94,16 +95,19 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
         if table_filter is None:
             logger.warning("表级路由无候选表，字段召回退回全库检索")
 
+        # 查询词先批量转成向量，才能和第 9 章写入 Qdrant 的字段向量做相似度检索
+        keyword_embeddings = await embed_keywords(
+            embedding_client, list(all_keywords), deadline
+        )
+
         # 用字段 id 做唯一键，因为多个关键词、同一字段的多个向量点都可能命中同一个字段
         # 同一字段被多次命中时保留分数最高的一次
         column_info_map: dict[str, tuple[ColumnInfo, float]] = {}
-        for keyword in all_keywords:
-            # 阶段预算不够一次 embedding + 检索时提前收尾，已召回的结果保留
+        for _keyword, embedding in keyword_embeddings:
+            # 阶段预算不够一次检索时提前收尾，已召回的结果保留
             if deadline.remaining() <= 0.2:
                 logger.warning("召回阶段预算不足，提前结束字段召回")
                 break
-            # 查询词必须先转成向量，才能和第 9 章写入 Qdrant 的字段向量做相似度检索
-            embedding = await embedding_client.aembed_query(keyword)
             current_column_infos: list[
                 tuple[ColumnInfo, float]
             ] = await column_qdrant_repository.search(
