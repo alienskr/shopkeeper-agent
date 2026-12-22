@@ -95,27 +95,27 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
         if table_filter is None:
             logger.warning("表级路由无候选表，字段召回退回全库检索")
 
-        # 查询词先批量转成向量，才能和第 9 章写入 Qdrant 的字段向量做相似度检索
+        # 查询词先批量转成向量，再一次性提交 Qdrant 批量检索
         keyword_embeddings = await embed_keywords(
             embedding_client, list(all_keywords), deadline
         )
-
-        # 用字段 id 做唯一键，因为多个关键词、同一字段的多个向量点都可能命中同一个字段
-        # 同一字段被多次命中时保留分数最高的一次
-        column_info_map: dict[str, tuple[ColumnInfo, float]] = {}
-        for _keyword, embedding in keyword_embeddings:
-            # 阶段预算不够一次检索时提前收尾，已召回的结果保留
-            if deadline.remaining() <= 0.2:
-                logger.warning("召回阶段预算不足，提前结束字段召回")
-                break
-            current_column_infos: list[
-                tuple[ColumnInfo, float]
-            ] = await column_qdrant_repository.search(
-                embedding,
+        embeddings = [embedding for _keyword, embedding in keyword_embeddings]
+        if embeddings and deadline.remaining() <= 0.2:
+            logger.warning("召回阶段预算不足，提前结束字段召回")
+            embeddings = []
+        current_column_infos_batches: list[list[tuple[ColumnInfo, float]]] = []
+        if embeddings:
+            current_column_infos_batches = await column_qdrant_repository.search_batch(
+                embeddings,
                 score_threshold=column_recall_config.score_threshold,
                 limit=column_recall_config.limit,
                 query_filter=table_filter,
             )
+
+        # 用字段 id 做唯一键，因为多个关键词、同一字段的多个向量点都可能命中同一个字段
+        # 同一字段被多次命中时保留分数最高的一次
+        column_info_map: dict[str, tuple[ColumnInfo, float]] = {}
+        for current_column_infos in current_column_infos_batches:
             for column_info, score in current_column_infos:
                 existing = column_info_map.get(column_info.id)
                 if existing is None or score > existing[1]:

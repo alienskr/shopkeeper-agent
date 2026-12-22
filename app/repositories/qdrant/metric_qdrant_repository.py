@@ -258,3 +258,38 @@ class MetricQdrantRepository:
             (MetricInfo(**strip_payload_meta(point.payload)), float(point.score))
             for point in result.points
         ]
+
+    async def search_batch(
+        self,
+        embeddings: list[list[float]],
+        score_threshold: float,
+        limit: int,
+        *,
+        query_filter: models.Filter | None = None,
+    ) -> list[list[tuple[MetricInfo, float]]]:
+        """一次提交多个查询向量，返回和输入顺序一致的分组结果"""
+        if not embeddings:
+            return []
+
+        requests = [
+            models.QueryRequest(
+                query=embedding,
+                filter=query_filter,
+                limit=limit,
+                score_threshold=score_threshold,
+                # 批量接口不传时默认不返回 payload，还原实体必须显式要求
+                with_payload=True,
+            )
+            for embedding in embeddings
+        ]
+        responses = await self.client.query_batch_points(
+            collection_name=self.collection_name,
+            requests=requests,
+        )
+        return [
+            [
+                (MetricInfo(**strip_payload_meta(point.payload)), float(point.score))
+                for point in response.points
+            ]
+            for response in responses
+        ]

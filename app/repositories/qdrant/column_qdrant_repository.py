@@ -299,3 +299,43 @@ class ColumnQdrantRepository:
             (ColumnInfo(**strip_payload_meta(point.payload)), float(point.score))
             for point in result.points
         ]
+
+    async def search_batch(
+        self,
+        embeddings: list[list[float]],
+        score_threshold: float,
+        limit: int,
+        *,
+        query_filter: models.Filter | None = None,
+    ) -> list[list[tuple[ColumnInfo, float]]]:
+        """一次提交多个查询向量，返回和输入顺序一致的分组结果
+
+        第 19 项：关键词通常有 10-15 个，逐个 query_points 会产生同样数量的
+        网络往返。query_batch_points 把所有向量放进一次请求，Qdrant 内部按
+        单次查询的语义分别返回 top-k，每条查询的过滤和阈值规则不变。
+        """
+        if not embeddings:
+            return []
+
+        requests = [
+            models.QueryRequest(
+                query=embedding,
+                filter=query_filter,
+                limit=limit,
+                score_threshold=score_threshold,
+                # 批量接口不传时默认不返回 payload，还原实体必须显式要求
+                with_payload=True,
+            )
+            for embedding in embeddings
+        ]
+        responses = await self.client.query_batch_points(
+            collection_name=self.collection_name,
+            requests=requests,
+        )
+        return [
+            [
+                (ColumnInfo(**strip_payload_meta(point.payload)), float(point.score))
+                for point in response.points
+            ]
+            for response in responses
+        ]

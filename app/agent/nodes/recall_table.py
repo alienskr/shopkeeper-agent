@@ -44,27 +44,28 @@ async def recall_table(state: DataAgentState, runtime: Runtime[DataAgentContext]
         recall_config = runtime.context.get("recall_config") or app_config.recall
         table_recall_config = recall_config.table
 
-        # 关键词批量向量化，再逐向量检索表级向量库
+        # 关键词批量向量化，再一次性提交表级向量库批量检索
         keyword_embeddings = await embed_keywords(
             embedding_client, list(keywords), deadline
         )
+        embeddings = [embedding for _keyword, embedding in keyword_embeddings]
+        if embeddings and deadline.remaining() <= 0.2:
+            logger.warning("召回阶段预算不足，提前结束表级路由")
+            embeddings = []
+        current_table_infos_batches: list[list[tuple[TableInfo, float]]] = []
+        if embeddings:
+            current_table_infos_batches = await table_qdrant_repository.search_batch(
+                embeddings,
+                # 余弦相似度下界，先取回候选再在节点里做加权阈值判断
+                score_threshold=-1.0,
+                limit=table_recall_config.limit,
+            )
 
         # 同一张表可能被多个关键词命中（且有多个向量点），保留分数最高的一次。
         # Qdrant 侧不再按原始阈值提前裁剪，交给节点用优先级加权后的有效分数判断，
         # 这样热点表可以在略低于阈值时被拉回候选。
         table_info_map: dict[str, tuple[TableInfo, float]] = {}
-        for _keyword, embedding in keyword_embeddings:
-            if deadline.remaining() <= 0.2:
-                logger.warning("召回阶段预算不足，提前结束表级路由")
-                break
-            current_table_infos: list[
-                tuple[TableInfo, float]
-            ] = await table_qdrant_repository.search(
-                embedding,
-                # 余弦相似度下界，先取回候选再在节点里做加权阈值判断
-                score_threshold=-1.0,
-                limit=table_recall_config.limit,
-            )
+        for current_table_infos in current_table_infos_batches:
             for table_info, raw_score in current_table_infos:
                 effective_score = (
                     raw_score

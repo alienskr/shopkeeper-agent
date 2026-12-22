@@ -84,8 +84,8 @@ class RetryingQdrantClient:
     """给 AsyncQdrantClient 的每个异步方法套上重试
 
     不逐个方法手写包装：仓储层用到的 retrieve / scroll / count / upsert /
-    delete / query_points / get_collection 等都要重试，漏一个就是一个洞。
-    这里按属性访问统一包装，close 除外——关闭阶段再重连没有意义。
+    delete / query_points / query_batch_points / get_collection 等都要重试，
+    漏一个就是一个洞。这里按属性访问统一包装，close 除外——关闭阶段再重连没有意义。
     """
 
     def __init__(self, client: AsyncQdrantClient):
