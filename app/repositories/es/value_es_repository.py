@@ -38,9 +38,8 @@ class ValueESRepository:
     """负责字段取值全文索引的创建 写入和基础检索"""
 
     # value 字段使用 IK 分词，这样地区 会员等级 品类等中文值才能按全文方式检索。
-    # 不单独声明 search_analyzer 时 ES 会沿用 analyzer，写入和查询两侧都是 ik_max_word。
-    # 第 13 项如果要把查询侧改成 ik_smart，必须在这里显式加上 search_analyzer，
-    # 并且用 mode="rebuild" 重建索引 —— 已有的 mapping 不会因为改代码而生效。
+    # 索引侧用 ik_max_word 覆盖多粒度，查询侧用 ik_smart 取粗粒度词，减少短词过度匹配。
+    # 已有索引不会因为改代码自动更新 mapping，必须用 mode="rebuild" 重建索引。
     index_mappings: ClassVar[dict[str, Any]] = {
         "dynamic": False,
         "properties": {
@@ -48,6 +47,7 @@ class ValueESRepository:
             "value": {
                 "type": "text",
                 "analyzer": "ik_max_word",
+                "search_analyzer": "ik_smart",
             },
             "column_id": {"type": "keyword"},
         },

@@ -67,7 +67,7 @@ ES 文档就是 `asdict(ValueInfo)`：
 }
 ```
 
-`id` 同时作为 ES 文档 `_id`，重复构建时覆盖同一条记录。索引 mapping 由 `ValueESRepository.index_mappings` 声明，`dynamic: False` 表示代码没声明的字段会被静默丢弃，所以改结构后必须用 `rebuild` 模式重建索引。
+`id` 同时作为 ES 文档 `_id`，重复构建时覆盖同一条记录。索引 mapping 由 `ValueESRepository.index_mappings` 声明，`dynamic: False` 表示代码没声明的字段会被静默丢弃，所以改结构后必须用 `rebuild` 模式重建索引。`value` 字段索引侧用 `ik_max_word` 覆盖多粒度，查询侧用 `ik_smart` 取粗粒度词，减少短词过度匹配；已有索引的 mapping 不会随代码自动更新，同样需要 `rebuild`。
 
 ## Mapper 的边界
 
