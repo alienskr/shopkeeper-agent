@@ -5,6 +5,8 @@
 当前包括日期信息和数据库方言/版本，后续可继续扩展权限、租户、时区等上下文
 """
 
+import asyncio
+from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -20,6 +22,43 @@ from app.core.log import logger
 # Windows 和 Linux 也有差异。同一个问题在 dev 和 prod 得到不同的 prompt，
 # 评测集失效、线上问题无法复现。
 WEEKDAY_CN = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
+
+
+@dataclass(frozen=True)
+class _CachedDBInfo:
+    """进程级缓存的数据库环境信息，服务生命周期内不变"""
+
+    dialect: str
+    version: str
+
+
+# 第 32 项：方言和版本属于进程级静态上下文。第一次请求时查询一次并缓存，
+# 后续请求直接复用，避免每个请求都执行 select version() 多一次 DB 往返。
+_db_info_cache: _CachedDBInfo | None = None
+_db_info_lock = asyncio.Lock()
+
+
+async def get_cached_db_info(dw_mysql_repository) -> DBInfoState:
+    """获取进程级缓存的数据库方言和版本，首次调用时从数仓查询"""
+    global _db_info_cache
+    if _db_info_cache is None:
+        async with _db_info_lock:
+            if _db_info_cache is None:
+                db = await dw_mysql_repository.get_db_info()
+                _db_info_cache = _CachedDBInfo(
+                    dialect=str(db["dialect"]),
+                    version=str(db["version"]),
+                )
+                logger.info(f"数据库信息已加载并缓存：{_db_info_cache}")
+    cached = _db_info_cache
+    assert cached is not None
+    return DBInfoState(dialect=cached.dialect, version=cached.version)
+
+
+def reset_db_info_cache() -> None:
+    """清空进程级缓存，仅供测试隔离使用"""
+    global _db_info_cache
+    _db_info_cache = None
 
 
 def build_date_info(now: datetime) -> DateInfoState:
@@ -50,14 +89,9 @@ async def add_extra_context(state: DataAgentState, runtime: Runtime[DataAgentCon
         now = datetime.now(ZoneInfo(app_config.timezone))
         date_info = build_date_info(now)
 
-        # 数据库方言和版本会影响函数名 日期运算 limit 语法等 SQL 细节
-        db = await dw_mysql_repository.get_db_info()
-        # 显式构造 TypedDict：如果仓储返回值缺键，在这里就会报错，
-        # 而不是等到提示词渲染时才发现上下文少了信息
-        db_info = DBInfoState(
-            dialect=str(db["dialect"]),
-            version=str(db["version"]),
-        )
+        # 数据库方言和版本会影响函数名 日期运算 limit 语法等 SQL 细节。
+        # 先查进程级缓存，避免每个请求都直连 DW 执行 select version()
+        db_info = await get_cached_db_info(dw_mysql_repository)
         logger.info(f"数据库信息：{db_info}")
         logger.info(f"日期信息：{date_info}")
 
